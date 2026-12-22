@@ -1,34 +1,111 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import firebaseAppletConfig from '../firebase-applet-config.json';
 
-export const ADMIN_EMAIL = (
-  import.meta.env.VITE_ADMIN_EMAIL?.trim() || 'porigaming50@gmail.com'
+function cleanValue(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let val = raw.trim();
+  if (
+    val.length >= 2 &&
+    ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function isPlaceholderValue(val: string): boolean {
+  if (!val) return true;
+  const lower = val.toLowerCase();
+  if (
+    lower.startsWith('missing') ||
+    lower.startsWith('my_') ||
+    lower.startsWith('your_') ||
+    lower.startsWith('your-') ||
+    lower.startsWith('replace') ||
+    lower.startsWith('placeholder') ||
+    lower.startsWith('example') ||
+    lower.startsWith('todo') ||
+    lower.startsWith('changeme') ||
+    lower.includes('example.com') ||
+    val.startsWith('<') ||
+    val.endsWith('>') ||
+    val === 'undefined' ||
+    val === 'null'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function pickValidEnv(
+  envVal: unknown,
+  fallbackVal: string | undefined,
+  validator?: (v: string) => boolean
+): string {
+  const candidate = cleanValue(envVal);
+  if (candidate && !isPlaceholderValue(candidate) && (!validator || validator(candidate))) {
+    return candidate;
+  }
+  return cleanValue(fallbackVal);
+}
+
+const isValidFirebaseApiKey = (v: string) => /^AIza[0-9A-Za-z_-]{30,}$/.test(v);
+const isValidAuthDomain = (v: string) => v.includes('.') && !/\s/.test(v);
+const isValidProjectId = (v: string) => /^[a-z][a-z0-9-]{4,61}$/.test(v);
+const isValidAppId = (v: string) => /^1:\d+:web:[0-9a-fA-F]+$/.test(v);
+const isValidEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+export const ADMIN_EMAIL = pickValidEnv(
+  import.meta.env.VITE_ADMIN_EMAIL,
+  'porigaming50@gmail.com',
+  isValidEmail
 ).toLowerCase();
 
-const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
-const authDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
-const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-const storageBucket = (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
-const messagingSenderId = (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
-const appId = (import.meta.env.VITE_FIREBASE_APP_ID || '').trim();
-const firestoreDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID || '').trim();
+const apiKey = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_API_KEY,
+  firebaseAppletConfig.apiKey,
+  isValidFirebaseApiKey
+);
+const authDomain = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  firebaseAppletConfig.authDomain,
+  isValidAuthDomain
+);
+const projectId = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  firebaseAppletConfig.projectId,
+  isValidProjectId
+);
+const storageBucket = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  firebaseAppletConfig.storageBucket
+);
+const messagingSenderId = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  firebaseAppletConfig.messagingSenderId,
+  (v) => /^\d+$/.test(v)
+);
+const appId = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_APP_ID,
+  firebaseAppletConfig.appId,
+  isValidAppId
+);
+const firestoreDatabaseId = pickValidEnv(
+  import.meta.env.VITE_FIREBASE_DATABASE_ID,
+  firebaseAppletConfig.firestoreDatabaseId
+);
 
 export const isFirebaseConfigured = Boolean(apiKey && authDomain && projectId && appId);
 
-if (!isFirebaseConfigured) {
-  console.warn(
-    'Firebase environment variables (VITE_FIREBASE_*) are not configured. Set them in Netlify Environment Variables.'
-  );
-}
-
 const firebaseConfig = {
-  apiKey: apiKey || 'missing-api-key',
-  authDomain: authDomain || 'missing.firebaseapp.com',
-  projectId: projectId || 'missing-project',
+  apiKey,
+  authDomain,
+  projectId,
   storageBucket: storageBucket || undefined,
   messagingSenderId: messagingSenderId || undefined,
-  appId: appId || 'missing-app-id',
+  appId,
 };
 
 const app = initializeApp(firebaseConfig);

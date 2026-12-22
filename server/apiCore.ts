@@ -1,8 +1,7 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { initializeApp as initializeAdminApp, cert, getApps, getApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import firebaseAppletConfig from '../firebase-applet-config.json' with { type: 'json' };
 import { hashIp, timingSafeEqualStrings } from './crypto.ts';
 import {
   API_FAILED_MSG,
@@ -58,23 +57,33 @@ function getAdminEmail(): string {
   return (process.env.ADMIN_EMAIL || 'porigaming50@gmail.com').trim().toLowerCase();
 }
 
-function getFirebaseProjectId(): string {
-  const fromEnv = (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    ''
-  ).trim();
-  if (fromEnv) return fromEnv;
+function isPlaceholder(val: string): boolean {
+  if (!val) return true;
+  const lower = val.toLowerCase();
+  return (
+    lower.startsWith('missing') ||
+    lower.startsWith('my_') ||
+    lower.startsWith('your_') ||
+    lower.startsWith('your-') ||
+    lower.startsWith('placeholder') ||
+    lower.startsWith('replace') ||
+    lower.startsWith('example') ||
+    val.startsWith('<') ||
+    val === 'undefined' ||
+    val === 'null'
+  );
+}
 
-  // Local AI Studio dev fallback only (ignored in production/GitHub if absent)
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: string };
-      return (parsed.projectId || '').trim();
+function getFirebaseProjectId(): string {
+  const candidates = [
+    (process.env.FIREBASE_PROJECT_ID || '').trim(),
+    (process.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
+    (firebaseAppletConfig.projectId || '').trim(),
+  ];
+  for (const c of candidates) {
+    if (c && !isPlaceholder(c) && /^[a-z][a-z0-9-]{4,61}$/.test(c)) {
+      return c;
     }
-  } catch {
-    // ignore
   }
   return '';
 }
@@ -84,7 +93,7 @@ function getFirebaseAdminApp() {
 
   // Optional full service account JSON from Netlify env var (for server-side Firebase Admin ops)
   const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
-  if (rawServiceAccount) {
+  if (rawServiceAccount && !isPlaceholder(rawServiceAccount)) {
     try {
       const sa = JSON.parse(rawServiceAccount) as {
         project_id?: string;
@@ -110,7 +119,13 @@ function getFirebaseAdminApp() {
   const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').trim();
   const projectId = getFirebaseProjectId();
 
-  if (projectId && clientEmail && privateKey) {
+  if (
+    projectId &&
+    clientEmail &&
+    privateKey &&
+    !isPlaceholder(clientEmail) &&
+    !isPlaceholder(privateKey)
+  ) {
     return initializeAdminApp({
       credential: cert({
         projectId,
@@ -262,7 +277,10 @@ async function verifyGoogleAdmin(req: Request): Promise<{ ok: true } | { ok: fal
       };
     }
     return { ok: true };
-  } catch {
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : 'unknown';
+    console.warn('Admin ID token verification failed:', code);
     return {
       ok: false,
       response: jsonResponse({ error: 'লগইন সেশনের মেয়াদ শেষ হয়েছে। আবার Google দিয়ে লগইন করুন।' }, 401),

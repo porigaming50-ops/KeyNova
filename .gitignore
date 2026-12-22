@@ -8,7 +8,6 @@ coverage/
 !.env.example
 data/
 .netlify/
-firebase-applet-config.json
 *service-account*.json
 *serviceAccount*.json
 netlify/functions/dist/
