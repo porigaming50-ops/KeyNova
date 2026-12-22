@@ -1,0 +1,829 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { initializeApp as initializeAdminApp, cert, getApps, getApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { hashIp, timingSafeEqualStrings } from './crypto.ts';
+import {
+  API_FAILED_MSG,
+  API_NOT_CONFIGURED_MSG,
+  callWorkerAdmin,
+  callWorkerPublic,
+  extractWorkerKey,
+  extractWorkerList,
+  extractWorkerSession,
+  getSiteSecret,
+  getWorkerConfigStatus,
+} from './workerClient.ts';
+
+interface SignedSessionPayload {
+  sessionId: string;
+  workerSession: string;
+  planId: string;
+  planLabel: string;
+  durationSeconds: number;
+  method: 'vplink' | 'rewarded_ad';
+  requiredSec: number;
+  startedAtMs: number;
+  expiresAtMs: number;
+  ipHash: string;
+}
+
+interface AdConfigResponse {
+  provider: 'verified_preview' | 'google_gpt' | 'unity_rewarded' | 'applovin_max' | 'custom_s2s';
+  providerLabel: string;
+  appId: string;
+  unitId: string;
+  minWatchSeconds: number;
+  requireS2sWebhook: boolean;
+  rateLimitMaxPerHour: number;
+  rateLimitCooldownSeconds: number;
+  simulateFailureOnceForTest: boolean;
+}
+
+// Runtime secret used for stateless HMAC-signed sessions & claim proofs.
+// On Netlify, set SESSION_SECRET (or SITE_SECRET / ENCRYPTION_KEY) in Environment Variables.
+const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString('hex');
+
+function getSigningSecret(): string {
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.ENCRYPTION_KEY?.trim() ||
+    getSiteSecret() ||
+    EPHEMERAL_FALLBACK_KEY
+  );
+}
+
+function getAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || 'porigaming50@gmail.com').trim().toLowerCase();
+}
+
+function getFirebaseProjectId(): string {
+  const fromEnv = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  if (fromEnv) return fromEnv;
+
+  // Local AI Studio dev fallback only (ignored in production/GitHub if absent)
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: string };
+      return (parsed.projectId || '').trim();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function getFirebaseAdminApp() {
+  if (getApps().length > 0) return getApp();
+
+  // Optional full service account JSON from Netlify env var (for server-side Firebase Admin ops)
+  const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+  if (rawServiceAccount) {
+    try {
+      const sa = JSON.parse(rawServiceAccount) as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (sa.project_id && sa.client_email && sa.private_key) {
+        return initializeAdminApp({
+          credential: cert({
+            projectId: sa.project_id,
+            clientEmail: sa.client_email,
+            privateKey: sa.private_key.replace(/\\n/g, '\n'),
+          }),
+          projectId: sa.project_id,
+        });
+      }
+    } catch {
+      // fall through to projectId-only init for stateless verifyIdToken()
+    }
+  }
+
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').trim();
+  const projectId = getFirebaseProjectId();
+
+  if (projectId && clientEmail && privateKey) {
+    return initializeAdminApp({
+      credential: cert({
+        projectId,
+        clientEmail,
+        privateKey: privateKey.replace(/\\n/g, '\n'),
+      }),
+      projectId,
+    });
+  }
+
+  // Stateless verifyIdToken() requires only projectId (no private key / IAM needed)
+  return initializeAdminApp(projectId ? { projectId } : undefined);
+}
+
+function getDefaultAdConfig(): AdConfigResponse {
+  const providerRaw = (process.env.AD_PROVIDER || 'verified_preview').trim();
+  const allowed: AdConfigResponse['provider'][] = [
+    'verified_preview',
+    'google_gpt',
+    'unity_rewarded',
+    'applovin_max',
+    'custom_s2s',
+  ];
+  const provider = allowed.includes(providerRaw as AdConfigResponse['provider'])
+    ? (providerRaw as AdConfigResponse['provider'])
+    : 'verified_preview';
+
+  return {
+    provider,
+    providerLabel: (process.env.AD_PROVIDER_LABEL || 'সুরক্ষিত রিওয়ার্ডেড অ্যাড (সার্ভার যাচাইকৃত)').trim(),
+    appId: (process.env.AD_APP_ID || '').trim(),
+    unitId: (process.env.AD_UNIT_ID || '').trim(),
+    minWatchSeconds: Math.max(3, Math.min(120, Number(process.env.AD_MIN_WATCH_SECONDS) || 10)),
+    requireS2sWebhook: process.env.AD_REQUIRE_S2S === 'true',
+    rateLimitMaxPerHour: Math.max(1, Math.min(200, Number(process.env.AD_RATE_LIMIT_MAX_PER_HOUR) || 12)),
+    rateLimitCooldownSeconds: Math.max(0, Math.min(3600, Number(process.env.AD_RATE_LIMIT_COOLDOWN_SECONDS) || 20)),
+    simulateFailureOnceForTest: false,
+  };
+}
+
+// Keep in-memory overrides only for current warm instance when admin saves ad settings locally
+let runtimeAdConfig: AdConfigResponse | null = null;
+function getAdConfig(): AdConfigResponse {
+  return runtimeAdConfig ?? getDefaultAdConfig();
+}
+
+function signSessionToken(payload: SignedSessionPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifySessionToken(token: string): SignedSessionPayload | null {
+  if (!token || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', getSigningSecret()).update(body).digest('base64url');
+  if (!timingSafeEqualStrings(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SignedSessionPayload;
+    if (!parsed.sessionId || !parsed.workerSession || !parsed.planId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function signClaimProof(payload: {
+  keyId: string;
+  keyValue: string;
+  planId: string;
+  sessionId: string;
+  method: string;
+}): string {
+  const msg = `${payload.keyId}|${payload.keyValue}|${payload.planId}|${payload.sessionId}|${payload.method}`;
+  return crypto.createHmac('sha256', getSigningSecret()).update(msg).digest('hex');
+}
+
+function sanitizeString(input: unknown, maxLen: number, fallback = ''): string {
+  if (typeof input !== 'string') return fallback;
+  return input.trim().slice(0, maxLen);
+}
+
+function sanitizeId(input: unknown, maxLen = 80): string {
+  return sanitizeString(input, maxLen).replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function getClientIp(req: Request): string {
+  const nf = req.headers.get('x-nf-client-connection-ip');
+  if (nf) return nf.trim();
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+function getClientIpHash(req: Request): string {
+  return hashIp(getClientIp(req));
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+async function readJsonBody(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const parsed = (await req.json()) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function verifyGoogleAdmin(req: Request): Promise<{ ok: true } | { ok: false; response: Response }> {
+  const header = req.headers.get('authorization') || '';
+  if (!header.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'অ্যাডমিন Google লগইন প্রয়োজন।' }, 401),
+    };
+  }
+  const idToken = header.slice(7).trim();
+  if (!idToken || idToken.length < 20) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'অবৈধ লগইন টোকেন।' }, 401),
+    };
+  }
+
+  try {
+    const adminApp = getFirebaseAdminApp();
+    const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
+    const email = (decoded.email || '').toLowerCase();
+    if (!decoded.email_verified || email !== getAdminEmail()) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'এই Google অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।' }, 403),
+      };
+    }
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      response: jsonResponse({ error: 'লগইন সেশনের মেয়াদ শেষ হয়েছে। আবার Google দিয়ে লগইন করুন।' }, 401),
+    };
+  }
+}
+
+export async function handleApiRequest(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  let pathname = url.pathname;
+  // Normalize Netlify redirect path prefix if invoked directly
+  pathname = pathname.replace(/^\/\.netlify\/functions\/api/, '/api');
+  if (!pathname.startsWith('/api')) {
+    pathname = `/api${pathname.startsWith('/') ? '' : '/'}${pathname}`;
+  }
+  const method = req.method.toUpperCase();
+
+  // 1. Public ad & Worker readiness config
+  if (pathname === '/api/ads/public-config' && method === 'GET') {
+    const ads = getAdConfig();
+    const workerStatus = getWorkerConfigStatus();
+    return jsonResponse({
+      provider: ads.provider,
+      providerLabel: ads.providerLabel,
+      appId: ads.appId,
+      unitId: ads.unitId,
+      minWatchSeconds: ads.minWatchSeconds,
+      requireS2sWebhook: ads.requireS2sWebhook,
+      rateLimitMaxPerHour: ads.rateLimitMaxPerHour,
+      rateLimitCooldownSeconds: ads.rateLimitCooldownSeconds,
+      apiConnected: workerStatus.siteReady,
+    });
+  }
+
+  // 2. Start single-use session via Cloudflare Worker POST /start
+  if (pathname === '/api/sessions/start' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const ipHash = getClientIpHash(req);
+    const ads = getAdConfig();
+    const workerStatus = getWorkerConfigStatus();
+
+    const deviceId = sanitizeString(body.deviceId, 128);
+    if (!deviceId) {
+      return jsonResponse({ error: 'ডিভাইস আইডি পাওয়া যায়নি।', code: 'DEVICE_REQUIRED' }, 400);
+    }
+
+    if (!workerStatus.siteReady) {
+      return jsonResponse({ error: API_NOT_CONFIGURED_MSG, code: 'API_NOT_CONFIGURED' }, 503);
+    }
+
+    const planId = sanitizeId(body.planId);
+    if (!planId) {
+      return jsonResponse({ error: 'অবৈধ বাটন তথ্য।' }, 400);
+    }
+
+    const planLabel = sanitizeString(body.label, 48) || 'অ্যাক্সেস কি';
+    const durationSeconds = Math.max(60, Math.min(864000000, Math.floor(Number(body.durationSeconds) || 7200)));
+    const minReturnSeconds = Math.max(3, Math.min(300, Math.floor(Number(body.minReturnSeconds) || 8)));
+    const rawVplink = sanitizeString(body.vplinkUrl, 500);
+
+    const isVplink = rawVplink.length > 0;
+    let validatedVplinkUrl = '';
+    if (isVplink) {
+      try {
+        const parsed = new URL(rawVplink);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          return jsonResponse({ error: 'VPLink অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে।' }, 400);
+        }
+        validatedVplinkUrl = parsed.toString();
+      } catch {
+        return jsonResponse({ error: 'VPLink ঠিকানাটি বৈধ নয়।' }, 400);
+      }
+    }
+
+    const workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
+    if (!workerRes.ok) {
+      return jsonResponse(
+        { error: workerRes.error, code: workerRes.code },
+        workerRes.code === 'API_NOT_CONFIGURED' ? 503 : workerRes.status
+      );
+    }
+
+    const workerSession = extractWorkerSession(workerRes.data);
+    if (!workerSession) {
+      return jsonResponse({ error: API_FAILED_MSG, code: 'WORKER_ERROR' }, 502);
+    }
+
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + 20 * 60 * 1000;
+    const sessionId = `ses-${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+    const requiredSec = isVplink
+      ? minReturnSeconds
+      : Math.max(3, Math.min(120, Number(ads.minWatchSeconds) || 10));
+    const flowMethod: 'vplink' | 'rewarded_ad' = isVplink ? 'vplink' : 'rewarded_ad';
+
+    const signedNonce = signSessionToken({
+      sessionId,
+      workerSession,
+      planId,
+      planLabel,
+      durationSeconds,
+      method: flowMethod,
+      requiredSec,
+      startedAtMs: nowMs,
+      expiresAtMs,
+      ipHash,
+    });
+
+    return jsonResponse(
+      {
+        mode: flowMethod,
+        sessionId,
+        workerSession,
+        nonce: signedNonce,
+        planId,
+        planLabel,
+        durationSeconds,
+        redirectUrl: isVplink ? validatedVplinkUrl : null,
+        requiredSeconds: requiredSec,
+        provider: ads.provider,
+        providerLabel: ads.providerLabel,
+        unitId: ads.unitId,
+        appId: ads.appId,
+        requireS2sWebhook: !isVplink && ads.requireS2sWebhook,
+        startedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(expiresAtMs).toISOString(),
+      },
+      201
+    );
+  }
+
+  // 3. Verify VPLink return & claim real key from Worker POST /claim { session }
+  if (pathname === '/api/sessions/verify-return' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const ipHash = getClientIpHash(req);
+    const sessionId = sanitizeId(body.sessionId, 120);
+    const nonce = sanitizeString(body.nonce, 2000);
+    const planId = sanitizeId(body.planId, 80);
+    const providedWorkerSession = sanitizeString(body.session, 500);
+
+    if (!sessionId || !nonce || !planId) {
+      return jsonResponse(
+        {
+          error: 'সরাসরি লিংক খুলে কি নেওয়া যাবে না। অনুগ্রহ করে মেইন পেজ থেকে বাটনে ক্লিক করে শুরু করুন।',
+          code: 'NO_ACTIVE_SESSION',
+        },
+        403
+      );
+    }
+
+    const verified = verifySessionToken(nonce);
+    if (!verified || verified.sessionId !== sessionId) {
+      return jsonResponse(
+        {
+          error: 'কোনো বৈধ সেশন পাওয়া যায়নি। মেইন পেজ থেকে আবার চেষ্টা করুন।',
+          code: 'SESSION_NOT_FOUND',
+        },
+        403
+      );
+    }
+    if (verified.ipHash !== ipHash) {
+      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।' }, 403);
+    }
+    if (verified.planId !== planId) {
+      return jsonResponse({ error: 'গন্তব্য লিংকটি নির্বাচিত বাটনের সাথে মেলে না।' }, 403);
+    }
+    if (Date.now() > verified.expiresAtMs) {
+      return jsonResponse(
+        { error: 'সেশনের মেয়াদ শেষ হয়ে গেছে। মেইন পেজ থেকে আবার চেষ্টা করুন।', code: 'SESSION_EXPIRED' },
+        410
+      );
+    }
+
+    const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
+    const requiredSec = Math.max(3, verified.requiredSec);
+    if (elapsedSec < requiredSec) {
+      return jsonResponse(
+        {
+          error: `অস্বাভাবিক দ্রুত ফিরে আসায় সেশনটি বাতিল করা হয়েছে (সর্বনিম্ন ${requiredSec} সেকেন্ড প্রয়োজন)। অনুগ্রহ করে মেইন পেজ থেকে সঠিকভাবে সম্পন্ন করুন।`,
+          code: 'RETURN_TOO_FAST',
+        },
+        403
+      );
+    }
+
+    const workerSession = providedWorkerSession || verified.workerSession;
+    if (!timingSafeEqualStrings(workerSession, verified.workerSession)) {
+      return jsonResponse({ error: 'বৈধ Worker সেশন পাওয়া যায়নি।' }, 403);
+    }
+
+    const claimRes = await callWorkerPublic('/claim', { session: workerSession });
+    if (!claimRes.ok) {
+      return jsonResponse(
+        { error: claimRes.error, code: claimRes.code },
+        claimRes.code === 'API_NOT_CONFIGURED' ? 503 : claimRes.status
+      );
+    }
+
+    const extracted = extractWorkerKey(claimRes.data);
+    if (!extracted.key) {
+      return jsonResponse({ error: API_FAILED_MSG, code: 'WORKER_ERROR' }, 502);
+    }
+
+    const nowIso = new Date().toISOString();
+    const finalExpiresAt =
+      extracted.expiresAt || new Date(Date.now() + verified.durationSeconds * 1000).toISOString();
+    const keyId = `key-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    const dayKey = nowIso.slice(0, 10);
+    const claimProof = signClaimProof({
+      keyId,
+      keyValue: extracted.key,
+      planId: verified.planId,
+      sessionId: verified.sessionId,
+      method: 'vplink',
+    });
+
+    return jsonResponse(
+      {
+        id: keyId,
+        key: extracted.key,
+        planId: verified.planId,
+        planLabel: verified.planLabel,
+        durationSeconds: verified.durationSeconds,
+        createdAt: nowIso,
+        expiresAt: finalExpiresAt,
+        source: 'external',
+        method: 'vplink',
+        sessionId: verified.sessionId,
+        claimProof,
+        clientFingerprint: ipHash,
+        dayKey,
+      },
+      201
+    );
+  }
+
+  // 4. Verify Rewarded Ad elapsed completion
+  if (pathname === '/api/ads/verify-completion' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const ipHash = getClientIpHash(req);
+    const ads = getAdConfig();
+    const sessionId = sanitizeId(body.sessionId, 120);
+    const nonce = sanitizeString(body.nonce, 2000);
+
+    if (!sessionId || !nonce) {
+      return jsonResponse({ error: 'অবৈধ বিজ্ঞাপন সেশন তথ্য।' }, 400);
+    }
+    const verified = verifySessionToken(nonce);
+    if (!verified || verified.sessionId !== sessionId || verified.ipHash !== ipHash) {
+      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।' }, 403);
+    }
+    if (Date.now() > verified.expiresAtMs) {
+      return jsonResponse({ error: 'সেশনের মেয়াদ শেষ হয়ে গেছে।' }, 410);
+    }
+    if (ads.requireS2sWebhook) {
+      return jsonResponse(
+        {
+          verified: false,
+          waitingForWebhook: true,
+          message: 'বিজ্ঞাপন নেটওয়ার্ক সার্ভারের নিশ্চিতকরণের অপেক্ষায় আছে...',
+        },
+        202
+      );
+    }
+    const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
+    const requiredSec = Math.max(3, verified.requiredSec);
+    if (elapsedSec < requiredSec - 0.75) {
+      return jsonResponse(
+        {
+          verified: false,
+          error: `বিজ্ঞাপন সম্পূর্ণ হয়নি। আরও ${Math.ceil(requiredSec - elapsedSec)} সেকেন্ড অপেক্ষা করুন।`,
+        },
+        400
+      );
+    }
+
+    return jsonResponse({
+      verified: true,
+      sessionId: verified.sessionId,
+      method: 'rewarded_elapsed_verified',
+    });
+  }
+
+  // 5. Claim key after Rewarded Ad completion
+  if (pathname === '/api/keys/claim' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const ipHash = getClientIpHash(req);
+    const sessionId = sanitizeId(body.sessionId, 120);
+    const nonce = sanitizeString(body.nonce, 2000);
+    const providedWorkerSession = sanitizeString(body.session, 500);
+
+    if (!sessionId || !nonce) {
+      return jsonResponse({ error: 'সেশন তথ্য অনুপস্থিত।' }, 400);
+    }
+    const verified = verifySessionToken(nonce);
+    if (!verified || verified.sessionId !== sessionId || verified.ipHash !== ipHash) {
+      return jsonResponse({ error: 'অবৈধ সেশন যাচাই।' }, 403);
+    }
+    if (Date.now() > verified.expiresAtMs) {
+      return jsonResponse({ error: 'সেশনের মেয়াদ শেষ হয়ে গেছে।' }, 410);
+    }
+
+    const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
+    const requiredSec = Math.max(3, verified.requiredSec);
+    if (elapsedSec < requiredSec - 0.75) {
+      return jsonResponse({ error: 'বিজ্ঞাপন যাচাই সম্পন্ন না হওয়া পর্যন্ত কি তৈরি হবে না।' }, 403);
+    }
+
+    const workerSession = providedWorkerSession || verified.workerSession;
+    if (!timingSafeEqualStrings(workerSession, verified.workerSession)) {
+      return jsonResponse({ error: 'বৈধ Worker সেশন পাওয়া যায়নি।' }, 403);
+    }
+
+    const claimRes = await callWorkerPublic('/claim', { session: workerSession });
+    if (!claimRes.ok) {
+      return jsonResponse(
+        { error: claimRes.error, code: claimRes.code },
+        claimRes.code === 'API_NOT_CONFIGURED' ? 503 : claimRes.status
+      );
+    }
+
+    const extracted = extractWorkerKey(claimRes.data);
+    if (!extracted.key) {
+      return jsonResponse({ error: API_FAILED_MSG, code: 'WORKER_ERROR' }, 502);
+    }
+
+    const nowIso = new Date().toISOString();
+    const finalExpiresAt =
+      extracted.expiresAt || new Date(Date.now() + verified.durationSeconds * 1000).toISOString();
+    const keyId = `key-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    const dayKey = nowIso.slice(0, 10);
+    const claimProof = signClaimProof({
+      keyId,
+      keyValue: extracted.key,
+      planId: verified.planId,
+      sessionId: verified.sessionId,
+      method: 'rewarded_ad',
+    });
+
+    return jsonResponse(
+      {
+        id: keyId,
+        key: extracted.key,
+        planId: verified.planId,
+        planLabel: verified.planLabel,
+        durationSeconds: verified.durationSeconds,
+        createdAt: nowIso,
+        expiresAt: finalExpiresAt,
+        source: 'external',
+        method: 'rewarded_ad',
+        sessionId: verified.sessionId,
+        claimProof,
+        clientFingerprint: ipHash,
+        dayKey,
+      },
+      201
+    );
+  }
+
+  // 6. S2S Rewarded Ad webhook placeholder (uses AD_WEBHOOK_SECRET from env)
+  if (pathname === '/api/ads/webhook' && method === 'POST') {
+    const storedSecret = (process.env.AD_WEBHOOK_SECRET || '').trim();
+    if (!storedSecret) {
+      return jsonResponse({ error: 'Webhook secret is not configured.' }, 503);
+    }
+    const body = await readJsonBody(req);
+    const providedSecret =
+      req.headers.get('x-ad-webhook-secret') || (typeof body.secret === 'string' ? body.secret : '');
+    if (!timingSafeEqualStrings(providedSecret, storedSecret)) {
+      return jsonResponse({ error: 'Invalid webhook signature.' }, 401);
+    }
+    return jsonResponse({ ok: true, status: 'verified' });
+  }
+
+  // 7. Public /api/verify info endpoint
+  if (pathname === '/api/verify' && (method === 'GET' || method === 'POST')) {
+    return jsonResponse(
+      {
+        valid: false,
+        status: 'worker_managed',
+        message: 'কি যাচাই সরাসরি Cloudflare Worker সিস্টেমে পরিচালিত হয়।',
+      },
+      501
+    );
+  }
+
+  // ==========================================
+  // Protected Admin Routes (Firebase Google ID Token required)
+  // ==========================================
+  if (pathname.startsWith('/api/admin/')) {
+    const authCheck = await verifyGoogleAdmin(req);
+    if (!authCheck.ok) return authCheck.response;
+
+    if (pathname === '/api/admin/worker/status' && method === 'GET') {
+      return jsonResponse(getWorkerConfigStatus());
+    }
+
+    if (pathname === '/api/admin/worker/test' && method === 'POST') {
+      const result = await callWorkerAdmin('/admin/list', {});
+      if (!result.ok) {
+        return jsonResponse(
+          { ok: false, connected: false, error: result.error, rawError: result.rawError },
+          result.status
+        );
+      }
+      const items = extractWorkerList(result.data);
+      return jsonResponse({ ok: true, connected: true, count: items.length, items });
+    }
+
+    if (pathname === '/api/admin/worker/button' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const id = sanitizeId(body.id);
+      const seconds = Math.max(60, Math.floor(Number(body.seconds) || 7200));
+      const dailyTotal = Math.max(0, Math.floor(Number(body.dailyTotal) || 0));
+      const dailyDevice = Math.max(0, Math.floor(Number(body.dailyDevice) || 0));
+      const active = Boolean(body.active);
+      if (!id) {
+        return jsonResponse({ ok: false, error: 'বাটন আইডি প্রয়োজন।' }, 400);
+      }
+      const result = await callWorkerAdmin('/admin/button', {
+        id,
+        seconds,
+        dailyTotal,
+        dailyDevice,
+        active,
+      });
+      if (!result.ok) {
+        return jsonResponse({ ok: false, error: result.error }, result.status);
+      }
+      return jsonResponse({ ok: true, data: result.data });
+    }
+
+    if (pathname === '/api/admin/worker/buttons/sync-all' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const rawButtons = Array.isArray(body.buttons) ? body.buttons : [];
+      if (rawButtons.length === 0) {
+        return jsonResponse({ ok: true, synced: 0, failed: 0, errors: [] });
+      }
+      let synced = 0;
+      let failed = 0;
+      const errors: string[] = [];
+      for (const raw of rawButtons.slice(0, 100)) {
+        const item = raw as Record<string, unknown>;
+        const id = sanitizeId(item?.id);
+        if (!id) continue;
+        const r = await callWorkerAdmin('/admin/button', {
+          id,
+          seconds: Math.max(60, Math.floor(Number(item?.seconds) || 7200)),
+          dailyTotal: Math.max(0, Math.floor(Number(item?.dailyTotal) || 0)),
+          dailyDevice: Math.max(0, Math.floor(Number(item?.dailyDevice) || 0)),
+          active: Boolean(item?.active),
+        });
+        if (r.ok) synced += 1;
+        else {
+          failed += 1;
+          errors.push(`${id}: ${r.error}`);
+        }
+      }
+      return jsonResponse(
+        { ok: failed === 0, synced, failed, errors },
+        failed > 0 && synced === 0 ? 502 : 200
+      );
+    }
+
+    if (pathname === '/api/admin/worker/key' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const seconds = Math.max(60, Math.min(864000000, Math.floor(Number(body.seconds) || 3600)));
+      const result = await callWorkerAdmin('/admin/key', { seconds });
+      if (!result.ok) {
+        return jsonResponse({ ok: false, error: result.error }, result.status);
+      }
+      const extracted = extractWorkerKey(result.data);
+      if (!extracted.key) {
+        return jsonResponse({ ok: false, error: API_FAILED_MSG }, 502);
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          key: extracted.key,
+          hint: extracted.hint,
+          expiresAt: extracted.expiresAt || new Date(Date.now() + seconds * 1000).toISOString(),
+          seconds,
+          raw: result.data,
+        },
+        201
+      );
+    }
+
+    if (pathname === '/api/admin/worker/list' && method === 'POST') {
+      const result = await callWorkerAdmin('/admin/list', {});
+      if (!result.ok) {
+        return jsonResponse({ ok: false, error: result.error, items: [] }, result.status);
+      }
+      return jsonResponse({
+        ok: true,
+        items: extractWorkerList(result.data),
+        raw: result.data,
+      });
+    }
+
+    if (pathname === '/api/admin/worker/revoke' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const hint = sanitizeString(body.hint, 120);
+      if (!hint) {
+        return jsonResponse({ ok: false, error: 'বাতিল করার জন্য কি-এর hint প্রয়োজন।' }, 400);
+      }
+      const result = await callWorkerAdmin('/admin/revoke', { hint });
+      if (!result.ok) {
+        return jsonResponse({ ok: false, error: result.error }, result.status);
+      }
+      return jsonResponse({ ok: true, data: result.data });
+    }
+
+    if (pathname === '/api/admin/settings/ads' && method === 'GET') {
+      const ads = getAdConfig();
+      return jsonResponse({
+        ads: {
+          ...ads,
+          hasWebhookSecret: Boolean(process.env.AD_WEBHOOK_SECRET?.trim()),
+          webhookSecretHint: process.env.AD_WEBHOOK_SECRET?.trim() ? 'ENV থেকে সেট' : '',
+        },
+      });
+    }
+
+    if (pathname === '/api/admin/settings/ads' && method === 'PUT') {
+      const body = await readJsonBody(req);
+      const current = getAdConfig();
+      const allowed: AdConfigResponse['provider'][] = [
+        'verified_preview',
+        'google_gpt',
+        'unity_rewarded',
+        'applovin_max',
+        'custom_s2s',
+      ];
+      const provider = allowed.includes(body.provider as AdConfigResponse['provider'])
+        ? (body.provider as AdConfigResponse['provider'])
+        : current.provider;
+      runtimeAdConfig = {
+        provider,
+        providerLabel: sanitizeString(body.providerLabel, 100, current.providerLabel),
+        appId: sanitizeString(body.appId, 160),
+        unitId: sanitizeString(body.unitId, 200),
+        minWatchSeconds: Math.max(3, Math.min(120, Math.floor(Number(body.minWatchSeconds) || current.minWatchSeconds))),
+        requireS2sWebhook: Boolean(body.requireS2sWebhook),
+        rateLimitMaxPerHour: Math.max(1, Math.min(200, Math.floor(Number(body.rateLimitMaxPerHour) || current.rateLimitMaxPerHour))),
+        rateLimitCooldownSeconds: Math.max(0, Math.min(3600, Math.floor(Number(body.rateLimitCooldownSeconds ?? current.rateLimitCooldownSeconds)))),
+        simulateFailureOnceForTest: Boolean(body.simulateFailureOnceForTest),
+      };
+      return jsonResponse({
+        ads: {
+          ...runtimeAdConfig,
+          hasWebhookSecret: Boolean(process.env.AD_WEBHOOK_SECRET?.trim()),
+          webhookSecretHint: process.env.AD_WEBHOOK_SECRET?.trim() ? 'ENV থেকে সেট' : '',
+        },
+      });
+    }
+
+    if (pathname === '/api/admin/keys/sync-status' && method === 'POST') {
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  return jsonResponse({ error: 'API endpoint পাওয়া যায়নি।' }, 404);
+}

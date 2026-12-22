@@ -1,0 +1,201 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 80 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'porigaming50@gmail.com';
+    }
+
+    // 3. Entity Validation Helpers (Anti-Update-Gap)
+    function isValidPublicSettings(data) {
+      return data.keys().hasAll([
+          'siteName', 'subtitle',
+          'adsterraBannerEnabled', 'adsterraBannerCode',
+          'adsterraNativeEnabled', 'adsterraNativeCode',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'siteName', 'subtitle',
+          'adsterraBannerEnabled', 'adsterraBannerCode',
+          'adsterraNativeEnabled', 'adsterraNativeCode',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
+        && data.subtitle is string && data.subtitle.size() <= 140
+        && data.adsterraBannerEnabled is bool
+        && data.adsterraBannerCode is string && data.adsterraBannerCode.size() <= 8000
+        && data.adsterraNativeEnabled is bool
+        && data.adsterraNativeCode is string && data.adsterraNativeCode.size() <= 8000
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidPlan(data, planId) {
+      return data.keys().hasAll([
+          'id', 'label', 'durationValue', 'durationUnit', 'durationSeconds',
+          'colorVariant', 'isPublished', 'sortOrder',
+          'dailyTotalLimit', 'dailyUserLimit', 'vplinkUrl', 'minReturnSeconds',
+          'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'id', 'label', 'durationValue', 'durationUnit', 'durationSeconds',
+          'colorVariant', 'isPublished', 'sortOrder',
+          'dailyTotalLimit', 'dailyUserLimit', 'vplinkUrl', 'minReturnSeconds',
+          'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.id) && data.id == planId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 48
+        && data.durationValue is number && data.durationValue >= 1 && data.durationValue <= 10000
+        && data.durationUnit in ['minute', 'hour', 'day']
+        && data.durationSeconds is number && data.durationSeconds >= 60 && data.durationSeconds <= 864000000
+        && data.colorVariant in ['gold', 'emerald', 'ruby']
+        && data.isPublished is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.dailyTotalLimit is number && data.dailyTotalLimit >= 0 && data.dailyTotalLimit <= 100000
+        && data.dailyUserLimit is number && data.dailyUserLimit >= 0 && data.dailyUserLimit <= 1000
+        && data.vplinkUrl is string && data.vplinkUrl.size() <= 500
+        && (data.vplinkUrl == '' || data.vplinkUrl.matches('^https?://.*'))
+        && data.minReturnSeconds is number && data.minReturnSeconds >= 3 && data.minReturnSeconds <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidIssuedKey(data, keyId) {
+      return data.keys().hasAll([
+          'id', 'keyValue', 'planId', 'planLabel', 'durationSeconds',
+          'status', 'source', 'method', 'sessionId', 'claimProof',
+          'clientFingerprint', 'dayKey', 'createdAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'keyValue', 'planId', 'planLabel', 'durationSeconds',
+          'status', 'source', 'method', 'sessionId', 'claimProof',
+          'clientFingerprint', 'dayKey', 'createdAt', 'expiresAt'
+        ])
+        && isValidId(data.id) && data.id == keyId
+        && data.keyValue is string && data.keyValue.size() >= 3 && data.keyValue.size() <= 256
+        && isValidId(data.planId)
+        && data.planLabel is string && data.planLabel.size() >= 1 && data.planLabel.size() <= 48
+        && data.durationSeconds is number && data.durationSeconds >= 60 && data.durationSeconds <= 864000000
+        && data.status in ['active', 'revoked']
+        && data.source == 'external'
+        && data.method in ['vplink', 'rewarded_ad']
+        && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 120 && data.sessionId.matches('^[a-zA-Z0-9_-]+$')
+        && data.claimProof is string && data.claimProof.size() >= 16 && data.claimProof.size() <= 128
+        && data.clientFingerprint is string && data.clientFingerprint.size() >= 4 && data.clientFingerprint.size() <= 64
+        && data.dayKey is string && data.dayKey.size() == 10 && data.dayKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    // 4. Connection Smoke Test Doc (read-only single doc)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // 5. Public Site & Adsterra Display Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'public' || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'public'
+        && isValidPublicSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'public'
+        && isValidPublicSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteName', 'subtitle',
+          'adsterraBannerEnabled', 'adsterraBannerCode',
+          'adsterraNativeEnabled', 'adsterraNativeCode',
+          'updatedAt', 'updatedBy'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 6. Duration Plans Collection
+    match /plans/{planId} {
+      allow get: if isValidId(planId) && (existing().isPublished == true || isAdmin());
+      allow list: if isAdmin() || existing().isPublished == true;
+
+      allow create: if isAdmin()
+        && isValidId(planId)
+        && isValidPlan(incoming(), planId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidId(planId)
+        && isValidPlan(incoming(), planId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'durationValue', 'durationUnit', 'durationSeconds',
+          'colorVariant', 'isPublished', 'sortOrder',
+          'dailyTotalLimit', 'dailyUserLimit', 'vplinkUrl', 'minReturnSeconds',
+          'updatedAt', 'updatedBy'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(planId);
+    }
+
+    // 7. Issued Keys Audit & Statistics Collection
+    match /keys/{keyId} {
+      allow get: if isAdmin() && isValidId(keyId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(keyId)
+        && isValidIssuedKey(incoming(), keyId)
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/plans/$(incoming().planId));
+
+      allow update: if isAdmin()
+        && isValidId(keyId)
+        && isValidIssuedKey(incoming(), keyId)
+        && incoming().id == existing().id
+        && incoming().keyValue == existing().keyValue
+        && incoming().planId == existing().planId
+        && incoming().sessionId == existing().sessionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isAdmin() && isValidId(keyId);
+    }
+  }
+}

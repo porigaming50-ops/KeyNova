@@ -1,0 +1,620 @@
+import { useState } from 'react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  Check,
+  Save,
+  X,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import type { DurationUnit, PlanColorVariant, PlanDoc } from '../../types/app.ts';
+import {
+  createPlanInFirestore,
+  deletePlanInFirestore,
+  durationToSeconds,
+  reorderPlansInFirestore,
+  seedInitialPlansByAdmin,
+  updatePlanInFirestore,
+} from '../../services/firestoreService.ts';
+import { toBengaliDigits, unitLabelBn } from '../../utils/bengali.ts';
+
+interface AdminPlansFirestoreTabProps {
+  plans: PlanDoc[];
+  adminFetch: (url: string, options?: RequestInit) => Promise<Response>;
+  onNotify: (msg: string, type?: 'success' | 'error') => void;
+}
+
+interface FormState {
+  label: string;
+  durationValue: number;
+  durationUnit: DurationUnit;
+  colorVariant: PlanColorVariant;
+  isPublished: boolean;
+  dailyTotalLimit: number;
+  dailyUserLimit: number;
+  vplinkUrl: string;
+  minReturnSeconds: number;
+}
+
+const EMPTY_FORM: FormState = {
+  label: '',
+  durationValue: 2,
+  durationUnit: 'hour',
+  colorVariant: 'gold',
+  isPublished: true,
+  dailyTotalLimit: 0,
+  dailyUserLimit: 5,
+  vplinkUrl: '',
+  minReturnSeconds: 8,
+};
+
+export function AdminPlansFirestoreTab({
+  plans,
+  adminFetch,
+  onNotify,
+}: AdminPlansFirestoreTabProps) {
+  const [editingPlan, setEditingPlan] = useState<PlanDoc | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [busy, setBusy] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const syncButtonToWorker = async (payload: {
+    id: string;
+    seconds: number;
+    dailyTotal: number;
+    dailyDevice: number;
+    active: boolean;
+  }): Promise<string | null> => {
+    try {
+      const res = await adminFetch('/api/admin/worker/button', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return data.error || 'Worker সিঙ্ক ব্যর্থ হয়েছে।';
+      }
+      return null;
+    } catch {
+      return 'Worker সার্ভারের সাথে সংযোগ করা যায়নি।';
+    }
+  };
+
+  const handleSyncAll = async () => {
+    if (!plans.length) return;
+    setSyncingAll(true);
+    try {
+      const res = await adminFetch('/api/admin/worker/buttons/sync-all', {
+        method: 'POST',
+        body: JSON.stringify({
+          buttons: plans.map((p) => ({
+            id: p.id,
+            seconds: p.durationSeconds,
+            dailyTotal: p.dailyTotalLimit,
+            dailyDevice: p.dailyUserLimit,
+            active: p.isPublished,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        synced?: number;
+        failed?: number;
+        errors?: string[];
+      };
+      if (data.failed && data.failed > 0) {
+        onNotify(
+          `${toBengaliDigits(data.synced ?? 0)}টি সিঙ্ক হয়েছে, ${toBengaliDigits(data.failed)}টি ব্যর্থ। ${data.errors?.[0] || ''}`,
+          'error'
+        );
+      } else {
+        onNotify(
+          `মোট ${toBengaliDigits(data.synced ?? plans.length)}টি বাটন Worker-এ সিঙ্ক হয়েছে।`,
+          'success'
+        );
+      }
+    } catch {
+      onNotify('সব বাটন সিঙ্ক করা যায়নি।', 'error');
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const openAdd = () => {
+    setEditingPlan(null);
+    const nextColor: PlanColorVariant =
+      plans.length % 3 === 0 ? 'gold' : plans.length % 3 === 1 ? 'emerald' : 'ruby';
+    setForm({ ...EMPTY_FORM, colorVariant: nextColor });
+    setShowAdd(true);
+  };
+
+  const openEdit = (plan: PlanDoc) => {
+    setShowAdd(false);
+    setEditingPlan(plan);
+    setForm({
+      label: plan.label,
+      durationValue: plan.durationValue,
+      durationUnit: plan.durationUnit,
+      colorVariant: plan.colorVariant,
+      isPublished: plan.isPublished,
+      dailyTotalLimit: plan.dailyTotalLimit,
+      dailyUserLimit: plan.dailyUserLimit,
+      vplinkUrl: plan.vplinkUrl,
+      minReturnSeconds: plan.minReturnSeconds,
+    });
+  };
+
+  const cancel = () => {
+    setShowAdd(false);
+    setEditingPlan(null);
+    setForm(EMPTY_FORM);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label =
+      form.label.trim() || `${toBengaliDigits(form.durationValue)} ${unitLabelBn(form.durationUnit)}`;
+    if (form.vplinkUrl.trim() && !/^https?:\/\//i.test(form.vplinkUrl.trim())) {
+      onNotify('VPLink অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।', 'error');
+      return;
+    }
+
+    setBusy(true);
+    const seconds = durationToSeconds(form.durationValue, form.durationUnit);
+    try {
+      let targetId: string;
+      if (editingPlan) {
+        await updatePlanInFirestore(editingPlan.id, { ...form, label }, editingPlan);
+        targetId = editingPlan.id;
+      } else {
+        targetId = await createPlanInFirestore({
+          ...form,
+          label,
+          sortOrder: plans.length,
+        });
+      }
+
+      const syncErr = await syncButtonToWorker({
+        id: targetId,
+        seconds,
+        dailyTotal: form.dailyTotalLimit,
+        dailyDevice: form.dailyUserLimit,
+        active: form.isPublished,
+      });
+
+      if (syncErr) {
+        onNotify(`Firestore-এ সংরক্ষণ হয়েছে, কিন্তু Worker সিঙ্ক হয়নি: ${syncErr}`, 'error');
+      } else {
+        onNotify(
+          editingPlan
+            ? `"${label}" আপডেট ও Worker-এ সিঙ্ক হয়েছে।`
+            : `"${label}" যোগ ও Worker-এ সিঙ্ক হয়েছে।`,
+          'success'
+        );
+      }
+      cancel();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'সংরক্ষণে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSeedDefaults = async () => {
+    setBusy(true);
+    try {
+      await seedInitialPlansByAdmin();
+      const res = await adminFetch('/api/admin/worker/buttons/sync-all', {
+        method: 'POST',
+        body: JSON.stringify({
+          buttons: [
+            { id: 'plan_2h', seconds: 7200, dailyTotal: 0, dailyDevice: 5, active: true },
+            { id: 'plan_5h', seconds: 18000, dailyTotal: 0, dailyDevice: 5, active: true },
+            { id: 'plan_12h', seconds: 43200, dailyTotal: 0, dailyDevice: 5, active: true },
+          ],
+        }),
+      });
+      if (!res.ok) {
+        onNotify('বাটন তৈরি হয়েছে, Worker Secrets সেট হলে সিঙ্ক করুন।', 'error');
+      } else {
+        onNotify('ডিফল্ট ৩টি বাটন তৈরি ও Worker-এ সিঙ্ক হয়েছে।', 'success');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'বাটন যুক্ত করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTogglePublish = async (plan: PlanDoc) => {
+    setBusy(true);
+    const nextActive = !plan.isPublished;
+    try {
+      await updatePlanInFirestore(plan.id, { isPublished: nextActive }, plan);
+      const syncErr = await syncButtonToWorker({
+        id: plan.id,
+        seconds: plan.durationSeconds,
+        dailyTotal: plan.dailyTotalLimit,
+        dailyDevice: plan.dailyUserLimit,
+        active: nextActive,
+      });
+      if (syncErr) {
+        onNotify(`অবস্থা পরিবর্তন হয়েছে, Worker সিঙ্ক হয়নি: ${syncErr}`, 'error');
+      } else {
+        onNotify(
+          nextActive
+            ? `"${plan.label}" পাবলিশ ও Worker-এ চালু হয়েছে।`
+            : `"${plan.label}" লুকানো ও Worker-এ বন্ধ হয়েছে।`,
+          'success'
+        );
+      }
+    } catch {
+      onNotify('অবস্থা পরিবর্তন করা যায়নি।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (plan: PlanDoc) => {
+    setBusy(true);
+    try {
+      await deletePlanInFirestore(plan.id);
+      const syncErr = await syncButtonToWorker({
+        id: plan.id,
+        seconds: plan.durationSeconds,
+        dailyTotal: plan.dailyTotalLimit,
+        dailyDevice: plan.dailyUserLimit,
+        active: false,
+      });
+      if (syncErr) {
+        onNotify(`"${plan.label}" মুছে ফেলা হয়েছে, Worker-এ বন্ধ করা যায়নি: ${syncErr}`, 'error');
+      } else {
+        onNotify(`"${plan.label}" মুছে ফেলা ও Worker-এ নিষ্ক্রিয় করা হয়েছে।`, 'success');
+      }
+    } catch {
+      onNotify('মুছে ফেলতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMove = async (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= plans.length) return;
+    const next = [...plans];
+    const tmp = next[idx];
+    next[idx] = next[target];
+    next[target] = tmp;
+    setBusy(true);
+    try {
+      await reorderPlansInFirestore(next);
+      onNotify('বাটনের ক্রম আপডেট হয়েছে।', 'success');
+    } catch {
+      onNotify('ক্রম সাজানো যায়নি।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyDest = async (plan: PlanDoc) => {
+    const destUrl = `${window.location.origin}/return?plan=${encodeURIComponent(plan.id)}`;
+    try {
+      await navigator.clipboard.writeText(destUrl);
+      setCopiedId(plan.id);
+      onNotify('গন্তব্য লিংক কপি হয়েছে — এটি VPLink-এ টার্গেট হিসেবে বসান।', 'success');
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      onNotify('লিংক কপি করা যায়নি।', 'error');
+    }
+  };
+
+  const colorLabel = (c: PlanColorVariant) =>
+    c === 'gold' ? 'সোনালি' : c === 'emerald' ? 'পান্না' : 'রুবি';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-zinc-300">
+          মোট বাটন: <strong className="text-white tabular-nums">{toBengaliDigits(plans.length)}</strong>
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {plans.length > 0 && (
+            <button
+              type="button"
+              disabled={syncingAll}
+              onClick={() => void handleSyncAll()}
+              className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
+            >
+              {syncingAll ? 'সিঙ্ক হচ্ছে...' : 'সব বাটন Worker-এ সিঙ্ক করুন'}
+            </button>
+          )}
+          {plans.length === 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSeedDefaults()}
+              className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-200 hover:bg-amber-500/25"
+            >
+              ডিফল্ট ৩টি বাটন তৈরি করুন
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openAdd}
+            className="btn-3d btn-3d-emerald inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>নতুন বাটন</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Add / Edit Form */}
+      {(showAdd || editingPlan) && (
+        <form onSubmit={(e) => void handleSubmit(e)} className="charcoal-surface-strong rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-white">
+              {editingPlan ? 'বাটন এডিট করুন' : 'নতুন বাটন যোগ করুন'}
+            </h3>
+            <button type="button" onClick={cancel} className="text-zinc-400 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">বাটনের লেখা</label>
+              <input
+                type="text"
+                value={form.label}
+                onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                placeholder="যেমন: ২ ঘণ্টা"
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">সময়ের মান</label>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                required
+                value={form.durationValue}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, durationValue: Math.max(1, Number(e.target.value) || 1) }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">একক</label>
+              <select
+                value={form.durationUnit}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, durationUnit: e.target.value as DurationUnit }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+              >
+                <option value="minute">মিনিট</option>
+                <option value="hour">ঘণ্টা</option>
+                <option value="day">দিন</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">3D রং</label>
+              <select
+                value={form.colorVariant}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, colorVariant: e.target.value as PlanColorVariant }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+              >
+                <option value="gold">সোনালি (Gold)</option>
+                <option value="emerald">পান্না (Emerald)</option>
+                <option value="ruby">রুবি (Ruby)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">দৈনিক মোট সীমা (0 = সীমাহীন)</label>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                value={form.dailyTotalLimit}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, dailyTotalLimit: Math.max(0, Number(e.target.value) || 0) }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">প্রতি ডিভাইস দৈনিক সীমা</label>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                value={form.dailyUserLimit}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, dailyUserLimit: Math.max(0, Number(e.target.value) || 0) }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-300 mb-1">ন্যূনতম ফেরার সময় (সেকেন্ড)</label>
+              <input
+                type="number"
+                min={3}
+                max={300}
+                value={form.minReturnSeconds}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, minReturnSeconds: Math.max(3, Number(e.target.value) || 8) }))
+                }
+                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-zinc-300 mb-1">
+              VPLink লিংক (ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে Rewarded Ad চলবে)
+            </label>
+            <input
+              type="url"
+              value={form.vplinkUrl}
+              onChange={(e) => setForm((f) => ({ ...f, vplinkUrl: e.target.value }))}
+              placeholder="https://vplink.in/your-short-link"
+              className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 font-mono text-sm text-white placeholder:text-zinc-600"
+            />
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
+            <input
+              type="checkbox"
+              checked={form.isPublished}
+              onChange={(e) => setForm((f) => ({ ...f, isPublished: e.target.checked }))}
+              className="h-4 w-4 accent-amber-400"
+            />
+            <span>মেইন পেজে পাবলিশ রাখুন</span>
+          </label>
+
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="submit"
+              disabled={busy}
+              className="btn-3d btn-3d-gold inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold disabled:opacity-60"
+            >
+              <Save className="h-4 w-4" />
+              <span>সংরক্ষণ করুন</span>
+            </button>
+            <button
+              type="button"
+              onClick={cancel}
+              className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-zinc-300 hover:bg-white/10"
+            >
+              বাতিল
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Plans List */}
+      <div className="charcoal-surface divide-y divide-white/10 rounded-2xl overflow-hidden">
+        {plans.length === 0 ? (
+          <div className="p-8 text-center text-sm text-zinc-400">
+            Firestore-এ এখনো কোনো বাটন নেই। উপরের বাটন দিয়ে তৈরি করুন।
+          </div>
+        ) : (
+          plans.map((plan, idx) => {
+            const destUrl = `${window.location.origin}/return?plan=${plan.id}`;
+            return (
+              <div key={plan.id} className="p-4 space-y-3 hover:bg-white/[0.02]">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-lg font-bold text-white">{plan.label}</span>
+                      <span className="text-xs text-zinc-400">
+                        · {colorLabel(plan.colorVariant)} ·{' '}
+                        {plan.vplinkUrl ? 'VPLink চালু' : 'Rewarded Ad'}
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          plan.isPublished ? 'text-emerald-400' : 'text-amber-300'
+                        }`}
+                      >
+                        · {plan.isPublished ? 'পাবলিশড' : 'আনপাবলিশড'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      মোট সীমা: {plan.dailyTotalLimit === 0 ? 'সীমাহীন' : toBengaliDigits(plan.dailyTotalLimit)} ·
+                      প্রতি ব্যবহারকারী: {plan.dailyUserLimit === 0 ? 'সীমাহীন' : toBengaliDigits(plan.dailyUserLimit)} ·
+                      ন্যূনতম সময়: {toBengaliDigits(plan.minReturnSeconds)} সে.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy || idx === 0}
+                      onClick={() => void handleMove(idx, -1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
+                      title="উপরে"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || idx === plans.length - 1}
+                      onClick={() => void handleMove(idx, 1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-zinc-300 hover:bg-white/10 disabled:opacity-30"
+                      title="নিচে"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleTogglePublish(plan)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                    >
+                      {plan.isPublished ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      <span>{plan.isPublished ? 'লুকান' : 'দেখান'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(plan)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-amber-300 hover:bg-white/10"
+                      title="এডিট"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDelete(plan)}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-rose-400 hover:bg-rose-500/15"
+                      title="ডিলিট"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Per-button Destination URL box for VPLink */}
+                <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-[#101014] px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-zinc-500">নিজস্ব গন্তব্য লিংক (VPLink-এ বসান)</p>
+                    <p className="truncate font-mono text-xs text-zinc-200">{destUrl}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDest(plan)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+                  >
+                    {copiedId === plan.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedId === plan.id ? 'কপি হয়েছে' : 'লিংক কপি'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

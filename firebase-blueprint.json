@@ -1,0 +1,244 @@
+{
+  "entities": {
+    "PublicSettings": {
+      "title": "PublicSettings",
+      "description": "Public site branding and Adsterra display configuration (zero secrets or API keys stored here).",
+      "type": "object",
+      "properties": {
+        "siteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display brand name shown in the top-left header."
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional short tagline."
+        },
+        "adsterraBannerEnabled": {
+          "type": "boolean",
+          "description": "Whether the bottom Adsterra banner slot is active."
+        },
+        "adsterraBannerCode": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Adsterra banner snippet rendered inside a sandboxed iframe."
+        },
+        "adsterraNativeEnabled": {
+          "type": "boolean",
+          "description": "Whether the header-below Adsterra Native Banner slot is active."
+        },
+        "adsterraNativeCode": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Adsterra Native Banner snippet rendered inside a sandboxed iframe."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the verified admin who updated settings."
+        }
+      },
+      "required": [
+        "siteName",
+        "subtitle",
+        "adsterraBannerEnabled",
+        "adsterraBannerCode",
+        "adsterraNativeEnabled",
+        "adsterraNativeCode",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Duration button configuration with VPLink, daily limits, 3D color variant, and publish state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "durationValue": {
+          "type": "number"
+        },
+        "durationUnit": {
+          "type": "string",
+          "enum": ["minute", "hour", "day"]
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "colorVariant": {
+          "type": "string",
+          "enum": ["gold", "emerald", "ruby"]
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "dailyTotalLimit": {
+          "type": "number"
+        },
+        "dailyUserLimit": {
+          "type": "number"
+        },
+        "vplinkUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "minReturnSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "durationValue",
+        "durationUnit",
+        "durationSeconds",
+        "colorVariant",
+        "isPublished",
+        "sortOrder",
+        "dailyTotalLimit",
+        "dailyUserLimit",
+        "vplinkUrl",
+        "minReturnSeconds",
+        "createdAt",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "IssuedKey": {
+      "title": "IssuedKey",
+      "description": "Server-verified access key persisted in Firestore for admin audit and daily statistics.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "keyValue": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 256
+        },
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "planLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["external"]
+        },
+        "method": {
+          "type": "string",
+          "enum": ["vplink", "rewarded_ad"]
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "claimProof": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "clientFingerprint": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "dayKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "keyValue",
+        "planId",
+        "planLabel",
+        "durationSeconds",
+        "status",
+        "source",
+        "method",
+        "sessionId",
+        "claimProof",
+        "clientFingerprint",
+        "dayKey",
+        "createdAt",
+        "expiresAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PublicSettings" },
+      "description": "Only document 'public' is readable by visitors; strictly writable by verified admin."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Published plans are readable by visitors; drafts and all writes are strictly admin-only."
+    },
+    "/keys/{keyId}": {
+      "schema": { "$ref": "#/entities/IssuedKey" },
+      "description": "Validated key records created upon verified server claim; read/list/update/delete strictly admin-only."
+    }
+  }
+}
