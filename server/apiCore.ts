@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import { initializeApp as initializeAdminApp, cert, getApps, getApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import firebaseAppletConfig from '../firebase-applet-config.json' with { type: 'json' };
 import { hashIp, timingSafeEqualStrings } from './crypto.ts';
 import {
@@ -88,56 +86,133 @@ function getFirebaseProjectId(): string {
   return '';
 }
 
-function getFirebaseAdminApp() {
-  if (getApps().length > 0) return getApp();
+const GOOGLE_FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
-  // Optional full service account JSON from Netlify env var (for server-side Firebase Admin ops)
-  const rawServiceAccount = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
-  if (rawServiceAccount && !isPlaceholder(rawServiceAccount)) {
-    try {
-      const sa = JSON.parse(rawServiceAccount) as {
-        project_id?: string;
-        client_email?: string;
-        private_key?: string;
-      };
-      if (sa.project_id && sa.client_email && sa.private_key) {
-        return initializeAdminApp({
-          credential: cert({
-            projectId: sa.project_id,
-            clientEmail: sa.client_email,
-            privateKey: sa.private_key.replace(/\\n/g, '\n'),
-          }),
-          projectId: sa.project_id,
-        });
-      }
-    } catch {
-      // fall through to projectId-only init for stateless verifyIdToken()
-    }
+interface CachedCerts {
+  certs: Record<string, string>;
+  fetchedAtMs: number;
+  expiresAtMs: number;
+}
+
+let cachedGoogleCerts: CachedCerts | null = null;
+
+async function fetchGoogleFirebaseCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleCerts && now < cachedGoogleCerts.expiresAtMs) {
+    return cachedGoogleCerts.certs;
+  }
+  const res = await fetch(GOOGLE_FIREBASE_CERTS_URL, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    if (cachedGoogleCerts) return cachedGoogleCerts.certs;
+    throw new Error(`certs_fetch_${res.status}`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+  cachedGoogleCerts = {
+    certs,
+    fetchedAtMs: now,
+    expiresAtMs: now + maxAgeSec * 1000,
+  };
+  return certs;
+}
+
+interface VerifiedFirebaseClaims {
+  sub: string;
+  email?: string;
+  email_verified?: boolean;
+  aud: string;
+  iss: string;
+  iat: number;
+  exp: number;
+  auth_time?: number;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const raw = Buffer.from(segment, 'base64url').toString('utf8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyFirebaseIdToken(
+  idToken: string,
+  expectedProjectId: string
+): Promise<VerifiedFirebaseClaims> {
+  if (!expectedProjectId) {
+    throw new Error('missing_project_id');
+  }
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('invalid_jwt_format');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) {
+    throw new Error('invalid_jwt_parts');
   }
 
-  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
-  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').trim();
-  const projectId = getFirebaseProjectId();
+  const header = decodeBase64UrlJson<{ alg?: unknown; kid?: unknown }>(headerB64);
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('invalid_jwt_header');
+  }
 
+  const payload = decodeBase64UrlJson<Partial<VerifiedFirebaseClaims>>(payloadB64);
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('invalid_jwt_payload');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  if (payload.aud !== expectedProjectId) {
+    throw new Error('invalid_audience');
+  }
+  if (payload.iss !== expectedIssuer) {
+    throw new Error('invalid_issuer');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('invalid_subject');
+  }
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec) {
+    throw new Error('token_expired');
+  }
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSec + 60) {
+    throw new Error('invalid_iat');
+  }
   if (
-    projectId &&
-    clientEmail &&
-    privateKey &&
-    !isPlaceholder(clientEmail) &&
-    !isPlaceholder(privateKey)
+    payload.auth_time !== undefined &&
+    (typeof payload.auth_time !== 'number' || !Number.isFinite(payload.auth_time) || payload.auth_time > nowSec + 60)
   ) {
-    return initializeAdminApp({
-      credential: cert({
-        projectId,
-        clientEmail,
-        privateKey: privateKey.replace(/\\n/g, '\n'),
-      }),
-      projectId,
-    });
+    throw new Error('invalid_auth_time');
   }
 
-  // Stateless verifyIdToken() requires only projectId (no private key / IAM needed)
-  return initializeAdminApp(projectId ? { projectId } : undefined);
+  let certs = await fetchGoogleFirebaseCerts(false);
+  let pemCert = certs[header.kid];
+  // If key rotated recently, refresh once (max once per minute)
+  if (!pemCert && (!cachedGoogleCerts || Date.now() - cachedGoogleCerts.fetchedAtMs > 60_000)) {
+    certs = await fetchGoogleFirebaseCerts(true);
+    pemCert = certs[header.kid];
+  }
+  if (!pemCert) {
+    throw new Error('unknown_kid');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isValidSig = verifier.verify(pemCert, Buffer.from(sigB64, 'base64url'));
+  if (!isValidSig) {
+    throw new Error('invalid_signature');
+  }
+
+  return payload as VerifiedFirebaseClaims;
 }
 
 function getDefaultAdConfig(): AdConfigResponse {
@@ -267,8 +342,8 @@ async function verifyGoogleAdmin(req: Request): Promise<{ ok: true } | { ok: fal
   }
 
   try {
-    const adminApp = getFirebaseAdminApp();
-    const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
+    const projectId = getFirebaseProjectId();
+    const decoded = await verifyFirebaseIdToken(idToken, projectId);
     const email = (decoded.email || '').toLowerCase();
     if (!decoded.email_verified || email !== getAdminEmail()) {
       return {
@@ -278,8 +353,7 @@ async function verifyGoogleAdmin(req: Request): Promise<{ ok: true } | { ok: fal
     }
     return { ok: true };
   } catch (err) {
-    const code =
-      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : 'unknown';
+    const code = err instanceof Error ? err.message : 'unknown';
     console.warn('Admin ID token verification failed:', code);
     return {
       ok: false,
