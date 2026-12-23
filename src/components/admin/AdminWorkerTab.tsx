@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { WorkerStatusResponse } from '../../types/app.ts';
 import { toBengaliDigits } from '../../utils/bengali.ts';
+import { parseJsonSafely } from '../../utils/apiClient.ts';
 
 interface AdminWorkerTabProps {
   adminFetch: (url: string, options?: RequestInit) => Promise<Response>;
@@ -29,25 +30,46 @@ export function AdminWorkerTab({
   onStatusChange,
 }: AdminWorkerTabProps) {
   const [status, setStatus] = useState<WorkerStatusResponse | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [statusError, setStatusError] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
 
-  const loadStatus = async () => {
+  const loadStatus = useCallback(async () => {
+    setLoadingStatus(true);
+    setStatusError('');
     try {
       const res = await adminFetch('/api/admin/worker/status');
-      if (!res.ok) return;
-      const data = (await res.json()) as WorkerStatusResponse;
-      setStatus(data);
-      onStatusChange?.(Boolean(data.connected));
-    } catch {
+      const parsed = await parseJsonSafely<WorkerStatusResponse & { error?: string }>(res);
+      if (!parsed.ok || !parsed.data || typeof parsed.data.hasUrl !== 'boolean') {
+        const errText =
+          parsed.data?.error ||
+          parsed.error ||
+          `সার্ভার অবস্থা জানা যায়নি (HTTP ${res.status})। আবার চেষ্টা করুন।`;
+        setStatusError(errText);
+        setStatus(null);
+        onStatusChange?.(false);
+        return;
+      }
+      setStatus(parsed.data);
+      onStatusChange?.(Boolean(parsed.data.connected));
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      setStatusError(
+        isTimeout
+          ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে (Timeout)। আবার চেষ্টা করুন।'
+          : 'সার্ভারের সাথে সংযোগ করা যায়নি। Netlify Functions চালু আছে কিনা যাচাই করুন।'
+      );
+      setStatus(null);
       onStatusChange?.(false);
+    } finally {
+      setLoadingStatus(false);
     }
-  };
+  }, [adminFetch, onStatusChange]);
 
   useEffect(() => {
     void loadStatus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adminFetch]);
+  }, [loadStatus]);
 
   const handleTest = async () => {
     setTesting(true);
@@ -57,24 +79,28 @@ export function AdminWorkerTab({
         method: 'POST',
         body: JSON.stringify({}),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafely<{
         ok?: boolean;
         connected?: boolean;
         count?: number;
         error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        const errText = data.error || 'Worker সংযোগ পরীক্ষা ব্যর্থ হয়েছে।';
+      }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
+        const errText =
+          parsed.data?.error || parsed.error || 'Worker সংযোগ পরীক্ষা ব্যর্থ হয়েছে।';
         setTestResult({ ok: false, error: errText });
         onStatusChange?.(false);
         onNotify(errText, 'error');
         return;
       }
-      setTestResult({ ok: true, count: Number(data.count || 0) });
+      setTestResult({ ok: true, count: Number(parsed.data.count || 0) });
       onStatusChange?.(true);
       onNotify('Cloudflare Worker সংযোগ সফল হয়েছে।', 'success');
-    } catch {
-      const msg = 'সার্ভারের সাথে সংযোগ করা যায়নি।';
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      const msg = isTimeout
+        ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে (Timeout)।'
+        : 'সার্ভারের সাথে সংযোগ করা যায়নি।';
       setTestResult({ ok: false, error: msg });
       onNotify(msg, 'error');
     } finally {
@@ -113,7 +139,9 @@ export function AdminWorkerTab({
               status?.connected ? 'bg-emerald-400' : 'bg-rose-400'
             }`}
           />
-          <span>{status?.connected ? 'সংযুক্ত' : 'সংযুক্ত নয়'}</span>
+          <span>
+            {loadingStatus ? 'যাচাই হচ্ছে...' : status?.connected ? 'সংযুক্ত' : 'সংযুক্ত নয়'}
+          </span>
         </span>
       </div>
 
@@ -126,10 +154,11 @@ export function AdminWorkerTab({
           </div>
           <button
             type="button"
+            disabled={loadingStatus}
             onClick={() => void loadStatus()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10 disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
             রিফ্রেশ
           </button>
         </div>
@@ -138,7 +167,26 @@ export function AdminWorkerTab({
           Netlify-এর <strong>Environment variables</strong> (বা সার্ভার Secrets) প্যানেলে নিচের ৩টি মান যোগ করুন। কোড বা ব্রাউজারে কোনো Secret রাখা হয় না।
         </p>
 
-        {status ? (
+        {loadingStatus ? (
+          <div className="flex items-center gap-2 py-3 text-sm text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+            <span>অবস্থা লোড হচ্ছে...</span>
+          </div>
+        ) : statusError ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-100">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+            <div className="space-y-1">
+              <p className="font-semibold">{statusError}</p>
+              <button
+                type="button"
+                onClick={() => void loadStatus()}
+                className="text-xs font-semibold text-amber-300 underline hover:text-amber-200"
+              >
+                আবার চেষ্টা করুন
+              </button>
+            </div>
+          </div>
+        ) : status ? (
           <div className="grid gap-3 sm:grid-cols-3">
             {secretItems.map((item) => (
               <div
@@ -167,12 +215,7 @@ export function AdminWorkerTab({
               </div>
             ))}
           </div>
-        ) : (
-          <div className="flex items-center gap-2 py-3 text-sm text-zinc-400">
-            <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-            <span>অবস্থা লোড হচ্ছে...</span>
-          </div>
-        )}
+        ) : null}
 
         <div className="pt-2">
           <button

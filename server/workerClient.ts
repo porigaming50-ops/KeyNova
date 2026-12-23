@@ -121,6 +121,22 @@ export type WorkerCallResult<T = Record<string, unknown>> =
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; code: 'API_NOT_CONFIGURED' | 'WORKER_ERROR'; error: string; rawError?: string };
 
+const safeUrlCache = new Map<string, { url: URL; expiresAt: number }>();
+const SAFE_URL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function getValidatedWorkerUrl(fullUrl: string): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
+  const cached = safeUrlCache.get(fullUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: true, url: cached.url };
+  }
+  const checked = await validateSafeExternalUrl(fullUrl);
+  if (checked.ok) {
+    if (safeUrlCache.size > 32) safeUrlCache.clear();
+    safeUrlCache.set(fullUrl, { url: checked.url, expiresAt: Date.now() + SAFE_URL_CACHE_TTL_MS });
+  }
+  return checked;
+}
+
 async function callWorker(
   endpoint: string,
   body: Record<string, unknown>,
@@ -150,7 +166,7 @@ async function callWorker(
   }
 
   const fullUrl = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-  const safeCheck = await validateSafeExternalUrl(fullUrl);
+  const safeCheck = await getValidatedWorkerUrl(fullUrl);
   if (!safeCheck.ok) {
     return {
       ok: false,

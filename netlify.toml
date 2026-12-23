@@ -14,12 +14,8 @@
   node_bundler = "esbuild"
   external_node_modules = ["firebase-admin"]
 
-[[redirects]]
-  from = "/api/*"
-  to = "/.netlify/functions/api/:splat"
-  status = 200
-  force = true
-
+# Note: /api/* is routed natively by Netlify Functions v2 (export const config = { path: '/api/*' } in netlify/functions/api.ts).
+# Do NOT add a manual [[redirects]] rule for /api/* here, as it conflicts with v2 path routing.
 [[redirects]]
   from = "/*"
   to = "/index.html"

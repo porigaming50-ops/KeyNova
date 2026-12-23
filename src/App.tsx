@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FirebaseProvider } from './context/FirebaseContext.tsx';
 import {
-  DEFAULT_PUBLIC_SETTINGS,
+  readCachedPublicSettings,
+  readCachedPublishedPlans,
   subscribePublicSettings,
   subscribePublishedPlans,
 } from './services/firestoreService.ts';
@@ -20,9 +21,10 @@ function getCurrentRoute(): AppRoute {
 
 function AppShell() {
   const [route, setRoute] = useState<AppRoute>(getCurrentRoute);
-  const [settings, setSettings] = useState<PublicSettingsDoc>(DEFAULT_PUBLIC_SETTINGS);
-  const [plans, setPlans] = useState<PlanDoc[]>([]);
-  const [plansLoading, setPlansLoading] = useState(true);
+  // Instant Frame-1 hydration from localStorage cache while live Firestore sync runs
+  const [settings, setSettings] = useState<PublicSettingsDoc>(() => readCachedPublicSettings());
+  const [plans, setPlans] = useState<PlanDoc[]>(() => readCachedPublishedPlans() ?? []);
+  const [plansLoading, setPlansLoading] = useState<boolean>(() => readCachedPublishedPlans() === null);
 
   useEffect(() => {
     const onPopState = () => setRoute(getCurrentRoute());
@@ -32,17 +34,25 @@ function AppShell() {
 
   // Real-time Firestore listeners: any admin edit updates the public site instantly without reload
   useEffect(() => {
+    let settled = false;
+    const safetyTimer = window.setTimeout(() => {
+      if (!settled) setPlansLoading(false);
+    }, 4000);
+
     const unsubSettings = subscribePublicSettings(setSettings);
     const unsubPlans = subscribePublishedPlans(
       (list) => {
+        settled = true;
         setPlans(list);
         setPlansLoading(false);
       },
       () => {
+        settled = true;
         setPlansLoading(false);
       }
     );
     return () => {
+      window.clearTimeout(safetyTimer);
       unsubSettings();
       unsubPlans();
     };

@@ -8,6 +8,7 @@ import type {
   ServerSessionStartResponse,
 } from '../types/app.ts';
 import { recordIssuedKeyInFirestore } from '../services/firestoreService.ts';
+import { fetchWithTimeout, parseJsonSafely } from '../utils/apiClient.ts';
 import { AdsterraSlot } from './AdsterraSlot.tsx';
 import { RewardedAdModal } from './RewardedAdModal.tsx';
 import { KeyPopupModal } from './KeyPopupModal.tsx';
@@ -90,11 +91,10 @@ export function HomePage({
     let active = true;
     void (async () => {
       try {
-        const res = await fetch('/api/ads/public-config');
-        if (!res.ok) return;
-        const data = (await res.json()) as { apiConnected?: boolean };
-        if (active && typeof data.apiConnected === 'boolean') {
-          setApiConnected(data.apiConnected);
+        const res = await fetchWithTimeout('/api/ads/public-config', {}, 6000);
+        const parsed = await parseJsonSafely<{ apiConnected?: boolean }>(res);
+        if (active && parsed.ok && parsed.data && typeof parsed.data.apiConnected === 'boolean') {
+          setApiConnected(parsed.data.apiConnected);
         }
       } catch {
         // leave null
@@ -137,41 +137,46 @@ export function HomePage({
     setVerifyingReturn(true);
     void (async () => {
       try {
-        const res = await fetch('/api/sessions/verify-return', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId: pending.sessionId,
-            nonce: pending.nonce,
-            planId,
-            session: pending.session || '',
-          }),
-        });
-        const data = (await res.json()) as ServerClaimedKeyResponse & { error?: string };
-        if (!res.ok) {
+        const res = await fetchWithTimeout(
+          '/api/sessions/verify-return',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: pending.sessionId,
+              nonce: pending.nonce,
+              planId,
+              session: pending.session || '',
+            }),
+          },
+          15000
+        );
+        const parsed = await parseJsonSafely<ServerClaimedKeyResponse & { error?: string }>(res);
+        if (!parsed.ok || !parsed.data || !parsed.data.key) {
           setNotice({
             type: 'error',
-            text: data.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন',
+            text: parsed.data?.error || parsed.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন',
           });
           onNavigate('/');
           return;
         }
 
-        // Persist verified key in Firestore
-        try {
-          await recordIssuedKeyInFirestore(data);
-        } catch (fsErr) {
+        // Persist verified key in Firestore in background so popup opens instantly
+        void recordIssuedKeyInFirestore(parsed.data).catch((fsErr) => {
           console.error('Firestore key save failed:', fsErr);
-        }
+        });
 
-        setIssuedKey(data);
+        setIssuedKey(parsed.data);
         setShowKeyPopup(true);
         setNotice({ type: 'success', text: 'যাচাই সফল হয়েছে! আপনার কি তৈরি।' });
         onNavigate('/');
-      } catch {
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
         setNotice({
           type: 'error',
-          text: 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।',
+          text: isTimeout
+            ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে। আবার চেষ্টা করুন।'
+            : 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।',
         });
         onNavigate('/');
       } finally {
@@ -202,31 +207,38 @@ export function HomePage({
     }
     setBusyPlanId(plan.id);
     try {
-      const res = await fetch('/api/sessions/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: plan.id,
-          deviceId: activeDeviceId,
-          label: plan.label,
-          durationSeconds: plan.durationSeconds,
-          dailyTotalLimit: plan.dailyTotalLimit,
-          dailyUserLimit: plan.dailyUserLimit,
-          vplinkUrl: plan.vplinkUrl,
-          minReturnSeconds: plan.minReturnSeconds,
-        }),
-      });
-      const data = (await res.json()) as ServerSessionStartResponse & { error?: string; code?: string };
-      if (!res.ok) {
-        if (data.code === 'API_NOT_CONFIGURED') {
+      const res = await fetchWithTimeout(
+        '/api/sessions/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: plan.id,
+            deviceId: activeDeviceId,
+            label: plan.label,
+            durationSeconds: plan.durationSeconds,
+            dailyTotalLimit: plan.dailyTotalLimit,
+            dailyUserLimit: plan.dailyUserLimit,
+            vplinkUrl: plan.vplinkUrl,
+            minReturnSeconds: plan.minReturnSeconds,
+          }),
+        },
+        15000
+      );
+      const parsed = await parseJsonSafely<
+        ServerSessionStartResponse & { error?: string; code?: string }
+      >(res);
+      if (!parsed.ok || !parsed.data || !parsed.data.sessionId) {
+        if (parsed.data?.code === 'API_NOT_CONFIGURED') {
           setApiConnected(false);
         }
         setNotice({
           type: 'error',
-          text: data.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন',
+          text: parsed.data?.error || parsed.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন',
         });
         return;
       }
+      const data = parsed.data;
 
       if (data.mode === 'vplink' && data.redirectUrl) {
         try {
@@ -248,10 +260,13 @@ export function HomePage({
 
       // No VPLink set -> open rewarded ad verification modal
       setRewardedSession(data);
-    } catch {
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
       setNotice({
         type: 'error',
-        text: 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।',
+        text: isTimeout
+          ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে। আবার চেষ্টা করুন।'
+          : 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।',
       });
     } finally {
       setBusyPlanId(null);

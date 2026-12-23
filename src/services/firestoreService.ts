@@ -33,6 +33,69 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettingsDoc = {
   adsterraNativeCode: '',
 };
 
+const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v1';
+const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v1';
+const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v1';
+
+function readJsonCache<T>(key: string): T | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonCache(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readCachedPublicSettings(): PublicSettingsDoc {
+  const cached = readJsonCache<Partial<PublicSettingsDoc>>(CACHE_PUBLIC_SETTINGS_KEY);
+  if (!cached) return DEFAULT_PUBLIC_SETTINGS;
+  return {
+    siteName: typeof cached.siteName === 'string' && cached.siteName.trim() ? cached.siteName : 'AquaKey',
+    subtitle: typeof cached.subtitle === 'string' ? cached.subtitle : '',
+    adsterraBannerEnabled: Boolean(cached.adsterraBannerEnabled),
+    adsterraBannerCode: typeof cached.adsterraBannerCode === 'string' ? cached.adsterraBannerCode : '',
+    adsterraNativeEnabled: Boolean(cached.adsterraNativeEnabled),
+    adsterraNativeCode: typeof cached.adsterraNativeCode === 'string' ? cached.adsterraNativeCode : '',
+  };
+}
+
+export function readCachedPublishedPlans(): PlanDoc[] | null {
+  const cached = readJsonCache<PlanDoc[]>(CACHE_PUBLISHED_PLANS_KEY);
+  return Array.isArray(cached) ? cached : null;
+}
+
+export function readCachedAllPlans(): PlanDoc[] | null {
+  const cached = readJsonCache<PlanDoc[]>(CACHE_ALL_PLANS_KEY);
+  if (Array.isArray(cached)) return cached;
+  return readCachedPublishedPlans();
+}
+
+function stripTimestampsForCache(plans: PlanDoc[]): PlanDoc[] {
+  return plans.map((p) => ({
+    id: p.id,
+    label: p.label,
+    durationValue: p.durationValue,
+    durationUnit: p.durationUnit,
+    durationSeconds: p.durationSeconds,
+    colorVariant: p.colorVariant,
+    isPublished: p.isPublished,
+    sortOrder: p.sortOrder,
+    dailyTotalLimit: p.dailyTotalLimit,
+    dailyUserLimit: p.dailyUserLimit,
+    vplinkUrl: p.vplinkUrl,
+    minReturnSeconds: p.minReturnSeconds,
+  }));
+}
+
 export function durationToSeconds(value: number, unit: DurationUnit): number {
   const safeVal = Math.max(1, Math.floor(Number(value) || 1));
   if (unit === 'minute') return safeVal * 60;
@@ -50,7 +113,7 @@ export function subscribePublicSettings(
     (snap) => {
       if (snap.exists()) {
         const d = snap.data() as Partial<PublicSettingsDoc>;
-        onData({
+        const next: PublicSettingsDoc = {
           siteName: typeof d.siteName === 'string' && d.siteName.trim() ? d.siteName : 'AquaKey',
           subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
           adsterraBannerEnabled: Boolean(d.adsterraBannerEnabled),
@@ -59,8 +122,18 @@ export function subscribePublicSettings(
           adsterraNativeCode: typeof d.adsterraNativeCode === 'string' ? d.adsterraNativeCode : '',
           updatedAt: d.updatedAt,
           updatedBy: d.updatedBy,
+        };
+        writeJsonCache(CACHE_PUBLIC_SETTINGS_KEY, {
+          siteName: next.siteName,
+          subtitle: next.subtitle,
+          adsterraBannerEnabled: next.adsterraBannerEnabled,
+          adsterraBannerCode: next.adsterraBannerCode,
+          adsterraNativeEnabled: next.adsterraNativeEnabled,
+          adsterraNativeCode: next.adsterraNativeCode,
         });
+        onData(next);
       } else {
+        writeJsonCache(CACHE_PUBLIC_SETTINGS_KEY, DEFAULT_PUBLIC_SETTINGS);
         onData(DEFAULT_PUBLIC_SETTINGS);
       }
     },
@@ -90,6 +163,7 @@ export function subscribePublishedPlans(
     (snapshot) => {
       const items: PlanDoc[] = snapshot.docs.map((d) => mapPlanDoc(d.id, d.data()));
       items.sort((a, b) => a.sortOrder - b.sortOrder);
+      writeJsonCache(CACHE_PUBLISHED_PLANS_KEY, stripTimestampsForCache(items));
       onData(items);
     },
     (error) => {
@@ -114,6 +188,11 @@ export function subscribeAllPlans(
     (snapshot) => {
       const items: PlanDoc[] = snapshot.docs.map((d) => mapPlanDoc(d.id, d.data()));
       items.sort((a, b) => a.sortOrder - b.sortOrder);
+      writeJsonCache(CACHE_ALL_PLANS_KEY, stripTimestampsForCache(items));
+      writeJsonCache(
+        CACHE_PUBLISHED_PLANS_KEY,
+        stripTimestampsForCache(items.filter((p) => p.isPublished))
+      );
       onData(items);
     },
     (error) => {

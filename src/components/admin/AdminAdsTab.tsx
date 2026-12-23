@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Save, Copy, Check, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Save, Copy, Check, ShieldCheck, Trash2, AlertCircle } from 'lucide-react';
 import type { AdProviderType, AdminAdSettings } from '../../types/app.ts';
+import { parseJsonSafely } from '../../utils/apiClient.ts';
 
 interface AdminAdsTabProps {
   adminFetch: (url: string, options?: RequestInit) => Promise<Response>;
@@ -9,21 +10,54 @@ interface AdminAdsTabProps {
 
 export function AdminAdsTab({ adminFetch, onNotify }: AdminAdsTabProps) {
   const [ads, setAds] = useState<AdminAdSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
   const [saving, setSaving] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
-  useEffect(() => {
-    void (async () => {
+  const loadAds = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
       const res = await adminFetch('/api/admin/settings/ads');
-      if (!res.ok) return;
-      const data = (await res.json()) as { ads: AdminAdSettings };
-      setAds(data.ads);
-    })();
+      const parsed = await parseJsonSafely<{ ads?: AdminAdSettings; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.ads) {
+        setLoadError(parsed.data?.error || parsed.error || 'বিজ্ঞাপন সেটিংস লোড করা যায়নি।');
+        return;
+      }
+      setAds(parsed.data.ads);
+    } catch {
+      setLoadError('সার্ভারের সাথে সংযোগ করা যায়নি।');
+    } finally {
+      setLoading(false);
+    }
   }, [adminFetch]);
 
-  if (!ads) {
-    return <p className="py-8 text-center text-sm text-slate-400">বিজ্ঞাপন সেটিংস লোড হচ্ছে...</p>;
+  useEffect(() => {
+    void loadAds();
+  }, [loadAds]);
+
+  if (loading) {
+    return <p className="py-8 text-center text-sm text-zinc-400">বিজ্ঞাপন সেটিংস লোড হচ্ছে...</p>;
+  }
+
+  if (loadError || !ads) {
+    return (
+      <div className="charcoal-surface flex items-start gap-2.5 rounded-2xl border border-rose-500/35 p-5 text-sm text-rose-100">
+        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="space-y-1.5">
+          <p className="font-semibold">{loadError || 'বিজ্ঞাপন সেটিংস পাওয়া যায়নি।'}</p>
+          <button
+            type="button"
+            onClick={() => void loadAds()}
+            className="text-xs font-semibold text-amber-300 underline hover:text-amber-200"
+          >
+            আবার চেষ্টা করুন
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const webhookUrl = `${window.location.origin}/api/ads/webhook`;
@@ -50,14 +84,16 @@ export function AdminAdsTab({ adminFetch, onNotify }: AdminAdsTabProps) {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { ads?: AdminAdSettings; error?: string };
-      if (!res.ok || !data.ads) {
-        onNotify(data.error || 'বিজ্ঞাপন সেটিংস সংরক্ষণ করা যায়নি।', 'error');
+      const parsed = await parseJsonSafely<{ ads?: AdminAdSettings; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.ads) {
+        onNotify(parsed.data?.error || parsed.error || 'বিজ্ঞাপন সেটিংস সংরক্ষণ করা যায়নি।', 'error');
         return;
       }
-      setAds(data.ads);
+      setAds(parsed.data.ads);
       setWebhookSecret('');
       onNotify('বিজ্ঞাপন ও রেট লিমিট সেটিংস সংরক্ষণ করা হয়েছে।', 'success');
+    } catch {
+      onNotify('সার্ভারের সাথে সংযোগ করা যায়নি।', 'error');
     } finally {
       setSaving(false);
     }

@@ -10,10 +10,12 @@ import {
 import { ADMIN_EMAIL } from '../firebase.ts';
 import { useFirebase } from '../context/FirebaseContext.tsx';
 import {
+  readCachedAllPlans,
   subscribeAdminKeys,
   subscribeAllPlans,
 } from '../services/firestoreService.ts';
 import type { IssuedKeyDoc, PlanDoc, PublicSettingsDoc } from '../types/app.ts';
+import { fetchWithTimeout, parseJsonSafely } from '../utils/apiClient.ts';
 import { AdminPlansFirestoreTab } from './admin/AdminPlansFirestoreTab.tsx';
 import { AdminSettingsFirestoreTab } from './admin/AdminSettingsFirestoreTab.tsx';
 import { AdminWorkerKeysTab } from './admin/AdminWorkerKeysTab.tsx';
@@ -64,7 +66,7 @@ const TABS: Array<{ id: AdminTab; num: number; label: string; hint: string }> = 
 export function AdminPage({ settings, onNavigate }: AdminPageProps) {
   const { user, authReady, isAdmin, signInWithGoogle, signOutAdmin, getIdToken } = useFirebase();
   const [activeTab, setActiveTab] = useState<AdminTab>('plans');
-  const [plans, setPlans] = useState<PlanDoc[]>([]);
+  const [plans, setPlans] = useState<PlanDoc[]>(() => readCachedAllPlans() ?? []);
   const [keys, setKeys] = useState<IssuedKeyDoc[]>([]);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -79,15 +81,22 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
 
   const adminFetch = useCallback(
     async (url: string, options: RequestInit = {}) => {
-      const headers = new Headers(options.headers);
-      const idToken = await getIdToken();
-      if (idToken) {
-        headers.set('Authorization', `Bearer ${idToken}`);
+      const doRequest = async (forceRefresh: boolean) => {
+        const headers = new Headers(options.headers);
+        const idToken = await getIdToken(forceRefresh);
+        if (idToken) {
+          headers.set('Authorization', `Bearer ${idToken}`);
+        }
+        if (options.body && !headers.has('Content-Type')) {
+          headers.set('Content-Type', 'application/json');
+        }
+        return fetchWithTimeout(url, { ...options, headers }, 15000);
+      };
+      const first = await doRequest(false);
+      if (first.status === 401) {
+        return doRequest(true);
       }
-      if (options.body && !headers.has('Content-Type')) {
-        headers.set('Content-Type', 'application/json');
-      }
-      return fetch(url, { ...options, headers });
+      return first;
     },
     [getIdToken]
   );
@@ -108,9 +117,11 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
     void (async () => {
       try {
         const res = await adminFetch('/api/admin/worker/status');
-        if (res.ok) {
-          const data = (await res.json()) as { connected?: boolean };
-          setApiConnected(Boolean(data.connected));
+        const parsed = await parseJsonSafely<{ connected?: boolean }>(res);
+        if (parsed.ok && parsed.data) {
+          setApiConnected(Boolean(parsed.data.connected));
+        } else {
+          setApiConnected(false);
         }
       } catch {
         setApiConnected(false);

@@ -22,6 +22,7 @@ import {
   updatePlanInFirestore,
 } from '../../services/firestoreService.ts';
 import { toBengaliDigits, unitLabelBn } from '../../utils/bengali.ts';
+import { parseJsonSafely } from '../../utils/apiClient.ts';
 
 interface AdminPlansFirestoreTabProps {
   plans: PlanDoc[];
@@ -77,9 +78,9 @@ export function AdminPlansFirestoreTab({
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        return data.error || 'Worker সিঙ্ক ব্যর্থ হয়েছে।';
+      const parsed = await parseJsonSafely<{ ok?: boolean; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
+        return parsed.data?.error || parsed.error || 'Worker সিঙ্ক ব্যর্থ হয়েছে।';
       }
       return null;
     } catch {
@@ -103,20 +104,25 @@ export function AdminPlansFirestoreTab({
           })),
         }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafely<{
         ok?: boolean;
         synced?: number;
         failed?: number;
         errors?: string[];
-      };
-      if (data.failed && data.failed > 0) {
+        error?: string;
+      }>(res);
+      if (!parsed.ok || !parsed.data) {
+        onNotify(parsed.data?.error || parsed.error || 'সব বাটন সিঙ্ক করা যায়নি।', 'error');
+        return;
+      }
+      if (parsed.data.failed && parsed.data.failed > 0) {
         onNotify(
-          `${toBengaliDigits(data.synced ?? 0)}টি সিঙ্ক হয়েছে, ${toBengaliDigits(data.failed)}টি ব্যর্থ। ${data.errors?.[0] || ''}`,
+          `${toBengaliDigits(parsed.data.synced ?? 0)}টি সিঙ্ক হয়েছে, ${toBengaliDigits(parsed.data.failed)}টি ব্যর্থ। ${parsed.data.errors?.[0] || ''}`,
           'error'
         );
       } else {
         onNotify(
-          `মোট ${toBengaliDigits(data.synced ?? plans.length)}টি বাটন Worker-এ সিঙ্ক হয়েছে।`,
+          `মোট ${toBengaliDigits(parsed.data.synced ?? plans.length)}টি বাটন Worker-এ সিঙ্ক হয়েছে।`,
           'success'
         );
       }

@@ -3,6 +3,7 @@ import { X, Loader2, AlertTriangle, RefreshCw, CheckCircle2 } from 'lucide-react
 import type { ServerClaimedKeyResponse, ServerSessionStartResponse } from '../types/app.ts';
 import { recordIssuedKeyInFirestore } from '../services/firestoreService.ts';
 import { toBengaliDigits } from '../utils/bengali.ts';
+import { fetchWithTimeout, parseJsonSafely } from '../utils/apiClient.ts';
 
 interface RewardedAdModalProps {
   session: ServerSessionStartResponse;
@@ -35,62 +36,75 @@ export function RewardedAdModal({ session, onClose, onKeyIssued }: RewardedAdMod
   const claimKey = useCallback(async () => {
     setStage('claiming');
     try {
-      const res = await fetch('/api/keys/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: session.sessionId,
-          nonce: session.nonce,
-          session: session.workerSession,
-        }),
-      });
-      const data = (await res.json()) as ServerClaimedKeyResponse & { error?: string };
-      if (!res.ok) {
-        setStage('error');
-        setErrorMessage(data.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন');
-        return;
-      }
-
-      // Persist verified key record directly in Firestore
-      try {
-        await recordIssuedKeyInFirestore(data);
-      } catch (fsErr) {
-        console.error('Failed to record key in Firestore:', fsErr);
-      }
-
-      onKeyIssued(data);
-    } catch {
-      setStage('error');
-      setErrorMessage('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। আবার চেষ্টা করুন।');
-    }
-  }, [onKeyIssued, session.nonce, session.sessionId]);
-
-  const verifyCompletion = useCallback(
-    async (fromPoll = false) => {
-      if (!fromPoll) setStage('verifying');
-      try {
-        const res = await fetch('/api/ads/verify-completion', {
+      const res = await fetchWithTimeout(
+        '/api/keys/claim',
+        {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             sessionId: session.sessionId,
             nonce: session.nonce,
+            session: session.workerSession,
           }),
-        });
-        const data = (await res.json()) as {
+        },
+        15000
+      );
+      const parsed = await parseJsonSafely<ServerClaimedKeyResponse & { error?: string }>(res);
+      if (!parsed.ok || !parsed.data || !parsed.data.key) {
+        setStage('error');
+        setErrorMessage(parsed.data?.error || parsed.error || 'কি তৈরি করা যায়নি, আবার চেষ্টা করুন');
+        return;
+      }
+
+      // Persist verified key record in background so popup opens instantly
+      void recordIssuedKeyInFirestore(parsed.data).catch((fsErr) => {
+        console.error('Failed to record key in Firestore:', fsErr);
+      });
+
+      onKeyIssued(parsed.data);
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      setStage('error');
+      setErrorMessage(
+        isTimeout
+          ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে। আবার চেষ্টা করুন।'
+          : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। আবার চেষ্টা করুন।'
+      );
+    }
+  }, [onKeyIssued, session.nonce, session.sessionId, session.workerSession]);
+
+  const verifyCompletion = useCallback(
+    async (fromPoll = false) => {
+      if (!fromPoll) setStage('verifying');
+      try {
+        const res = await fetchWithTimeout(
+          '/api/ads/verify-completion',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: session.sessionId,
+              nonce: session.nonce,
+            }),
+          },
+          12000
+        );
+        const parsed = await parseJsonSafely<{
           verified?: boolean;
           waitingForWebhook?: boolean;
           error?: string;
-        };
+        }>(res);
 
-        if (res.status === 202 && data.waitingForWebhook) {
+        if (res.status === 202 && parsed.data?.waitingForWebhook) {
           setStage('waiting_webhook');
           return;
         }
-        if (!res.ok || !data.verified) {
+        if (!parsed.ok || !parsed.data?.verified) {
           clearTimers();
           setStage('error');
-          setErrorMessage(data.error || 'বিজ্ঞাপন সম্পূর্ণ হওয়া যাচাই করা যায়নি।');
+          setErrorMessage(
+            parsed.data?.error || parsed.error || 'বিজ্ঞাপন সম্পূর্ণ হওয়া যাচাই করা যায়নি।'
+          );
           return;
         }
         clearTimers();

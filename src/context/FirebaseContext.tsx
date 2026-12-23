@@ -20,7 +20,7 @@ interface FirebaseContextValue {
   isAdmin: boolean;
   signInWithGoogle: () => Promise<User>;
   signOutAdmin: () => Promise<void>;
-  getIdToken: () => Promise<string | null>;
+  getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
@@ -52,9 +52,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     await signOut(auth);
   }, []);
 
-  const getIdToken = useCallback(async () => {
+  const getIdToken = useCallback(async (forceRefresh = false) => {
     if (!auth.currentUser) return null;
-    return auth.currentUser.getIdToken();
+    return auth.currentUser.getIdToken(forceRefresh);
   }, []);
 
   return (

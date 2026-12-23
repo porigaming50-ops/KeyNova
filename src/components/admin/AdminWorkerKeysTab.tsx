@@ -12,6 +12,7 @@ import {
 import type { DurationUnit, IssuedKeyDoc, WorkerKeyItem } from '../../types/app.ts';
 import { deleteKeyInFirestore, durationToSeconds } from '../../services/firestoreService.ts';
 import { formatDateTimeBn, toBengaliDigits } from '../../utils/bengali.ts';
+import { parseJsonSafely } from '../../utils/apiClient.ts';
 
 interface AdminWorkerKeysTabProps {
   firestoreKeys: IssuedKeyDoc[];
@@ -80,20 +81,25 @@ export function AdminWorkerKeysTab({
         method: 'POST',
         body: JSON.stringify({}),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafely<{
         ok?: boolean;
         items?: WorkerKeyItem[];
         error?: string;
-      };
-      if (!res.ok || !data.ok) {
+      }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
         setItems([]);
-        setErrorMsg(data.error || 'Worker থেকে কি তালিকা আনা যায়নি।');
+        setErrorMsg(parsed.data?.error || parsed.error || 'Worker থেকে কি তালিকা আনা যায়নি।');
         return;
       }
-      setItems(Array.isArray(data.items) ? data.items : []);
-    } catch {
+      setItems(Array.isArray(parsed.data.items) ? parsed.data.items : []);
+    } catch (err) {
       setItems([]);
-      setErrorMsg('সার্ভারের সাথে সংযোগ করা যায়নি।');
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      setErrorMsg(
+        isTimeout
+          ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে (Timeout)।'
+          : 'সার্ভারের সাথে সংযোগ করা যায়নি।'
+      );
     } finally {
       setLoading(false);
     }
@@ -114,26 +120,30 @@ export function AdminWorkerKeysTab({
         method: 'POST',
         body: JSON.stringify({ seconds }),
       });
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafely<{
         ok?: boolean;
         key?: string;
         expiresAt?: string;
         error?: string;
-      };
-      if (!res.ok || !data.ok || !data.key) {
-        const msg = data.error || 'ফ্রি কি তৈরি করা যায়নি।';
+      }>(res);
+      if (!parsed.ok || !parsed.data?.ok || !parsed.data.key) {
+        const msg = parsed.data?.error || parsed.error || 'ফ্রি কি তৈরি করা যায়নি।';
         setErrorMsg(msg);
         onNotify(msg, 'error');
         return;
       }
       setCreatedKey({
-        key: data.key,
-        expiresAt: data.expiresAt || new Date(Date.now() + seconds * 1000).toISOString(),
+        key: parsed.data.key,
+        expiresAt: parsed.data.expiresAt || new Date(Date.now() + seconds * 1000).toISOString(),
       });
       onNotify('নতুন ফ্রি কি Worker থেকে তৈরি হয়েছে।', 'success');
       void loadList();
-    } catch {
-      onNotify('সার্ভারের সাথে সংযোগ করা যায়নি।', 'error');
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      onNotify(
+        isTimeout ? 'সার্ভারের উত্তর আসতে বেশি সময় লেগেছে।' : 'সার্ভারের সাথে সংযোগ করা যায়নি।',
+        'error'
+      );
     } finally {
       setCreating(false);
     }
@@ -158,9 +168,9 @@ export function AdminWorkerKeysTab({
         method: 'POST',
         body: JSON.stringify({ hint }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        onNotify(data.error || 'কি বাতিল করা যায়নি।', 'error');
+      const parsed = await parseJsonSafely<{ ok?: boolean; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
+        onNotify(parsed.data?.error || parsed.error || 'কি বাতিল করা যায়নি।', 'error');
         return;
       }
       onNotify('কি-টি Worker থেকে বাতিল করা হয়েছে।', 'success');
