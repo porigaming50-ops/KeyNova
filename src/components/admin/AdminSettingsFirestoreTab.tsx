@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Save, RotateCcw, Minus, Plus, Smartphone } from 'lucide-react';
-import type { PlanColorVariant, PlanDoc, PublicSettingsDoc } from '../../types/app.ts';
+import { Save, RotateCcw, Minus, Plus, Smartphone, Play, Trash2 } from 'lucide-react';
+import type {
+  PlanColorVariant,
+  PlanDoc,
+  PublicSettingsDoc,
+  VideoButtonItem,
+} from '../../types/app.ts';
 import {
   DEFAULT_PUBLIC_SETTINGS,
   savePublicSettings,
 } from '../../services/firestoreService.ts';
 import { toBengaliDigits } from '../../utils/bengali.ts';
+import { BrandLogo } from '../BrandLogo.tsx';
 
 interface AdminSettingsFirestoreTabProps {
   settings: PublicSettingsDoc;
@@ -87,6 +93,10 @@ export function AdminSettingsFirestoreTab({
   const [requiredAdViews, setRequiredAdViews] = useState(settings.requiredAdViews);
   const [minWatchSeconds, setMinWatchSeconds] = useState(settings.minWatchSeconds);
 
+  const [videoButtonsEnabled, setVideoButtonsEnabled] = useState(settings.videoButtonsEnabled);
+  const [videoButtonSizePx, setVideoButtonSizePx] = useState(settings.videoButtonSizePx);
+  const [videoButtons, setVideoButtons] = useState<VideoButtonItem[]>(settings.videoButtons);
+
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -106,7 +116,35 @@ export function AdminSettingsFirestoreTab({
     setSmartlinkUrl(settings.smartlinkUrl);
     setRequiredAdViews(settings.requiredAdViews);
     setMinWatchSeconds(settings.minWatchSeconds);
+    setVideoButtonsEnabled(settings.videoButtonsEnabled);
+    setVideoButtonSizePx(settings.videoButtonSizePx);
+    setVideoButtons(settings.videoButtons);
   }, [settings]);
+
+  const handleAddVideoButton = () => {
+    if (videoButtons.length >= 10) {
+      onNotify('সর্বোচ্চ ১০টি ভিডিও বাটন যোগ করা যাবে।', 'error');
+      return;
+    }
+    setVideoButtonsEnabled(true);
+    setVideoButtons((prev) => [
+      ...prev,
+      {
+        id: `vid_${Date.now().toString(36)}`,
+        label: prev.length === 0 ? 'ভিডিও' : '',
+        url: '',
+        enabled: true,
+      },
+    ]);
+  };
+
+  const handleUpdateVideoButton = (id: string, patch: Partial<VideoButtonItem>) => {
+    setVideoButtons((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  };
+
+  const handleDeleteVideoButton = (id: string) => {
+    setVideoButtons((prev) => prev.filter((b) => b.id !== id));
+  };
 
   const handleRestoreDefaults = () => {
     setSocialBarEnabled(DEFAULT_PUBLIC_SETTINGS.socialBarEnabled);
@@ -132,6 +170,12 @@ export function AdminSettingsFirestoreTab({
       onNotify('Smartlink অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।', 'error');
       return;
     }
+    for (const btn of videoButtons) {
+      if (btn.url.trim() && !/^https?:\/\//i.test(btn.url.trim())) {
+        onNotify('সব ভিডিও বাটনের লিংক http:// বা https:// দিয়ে শুরু হতে হবে।', 'error');
+        return;
+      }
+    }
     setSaving(true);
     try {
       await savePublicSettings({
@@ -151,8 +195,11 @@ export function AdminSettingsFirestoreTab({
         cardsTopOffsetPx: Math.max(0, Math.min(240, Number(cardsTopOffsetPx) || 0)),
         requiredAdViews: Math.max(1, Math.min(20, Number(requiredAdViews) || 1)),
         minWatchSeconds: Math.max(20, Math.min(300, Number(minWatchSeconds) || 22)),
+        videoButtonsEnabled,
+        videoButtonSizePx: Math.max(24, Math.min(64, Number(videoButtonSizePx) || 38)),
+        videoButtons,
       });
-      onNotify('সব অ্যাড, কার্ডের অবস্থান ও সেটিংস Firestore-এ সেভ হয়েছে (রিলোড ছাড়াই লাইভ)।', 'success');
+      onNotify('সব অ্যাড, ভিডিও বাটন, কার্ডের অবস্থান ও সেটিংস Firestore-এ সেভ হয়েছে।', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।', 'error');
     } finally {
@@ -346,9 +393,30 @@ export function AdminSettingsFirestoreTab({
               </div>
             )}
 
-            {/* Header Preview */}
-            <div className="border-b border-white/10 bg-[#141417] px-3 py-2">
-              <p className="font-display text-sm font-bold text-white">{siteName || 'AquaKey'}</p>
+            {/* Header Preview with Two-Tone BrandLogo & Live Video Buttons */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-[#141417] px-3 py-2">
+              <BrandLogo name={siteName || 'AquaKey'} size="sm" />
+              {videoButtonsEnabled &&
+                videoButtons
+                  .filter((b) => b.enabled)
+                  .slice(0, 4)
+                  .map((b) => {
+                    const scaledH = Math.max(18, Math.round(videoButtonSizePx * 0.65));
+                    return (
+                      <span
+                        key={b.id}
+                        style={{ height: `${scaledH}px`, minWidth: `${scaledH}px` }}
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-400/45 bg-gradient-to-b from-rose-500 to-rose-700 px-1.5 text-white"
+                      >
+                        <Play className="h-2.5 w-2.5 fill-current" />
+                        {b.label.trim() && (
+                          <span className="text-[8px] font-bold leading-none">
+                            {b.label.trim()}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
             </div>
 
             {/* Cards Preview */}
@@ -397,7 +465,10 @@ export function AdminSettingsFirestoreTab({
 
       {/* Site Name & Tagline */}
       <div className="charcoal-surface rounded-2xl p-5 space-y-4">
-        <h3 className="text-base font-bold text-white">সাইটের নাম ও লেখা</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-white">সাইটের নাম ও লোগো</h3>
+          <BrandLogo name={siteName || 'AquaKey'} size="md" />
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-xs text-zinc-300 mb-1.5">সাইটের নাম</label>
@@ -423,6 +494,139 @@ export function AdminSettingsFirestoreTab({
             />
           </div>
         </div>
+      </div>
+
+      {/* Header Video Buttons Manager */}
+      <div className="charcoal-surface rounded-2xl p-5 space-y-4 border border-rose-400/20">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white">ভিডিও বাটন (সাইটের নামের পাশে)</h3>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              YouTube, TikTok, Facebook, Instagram — যেকোনো ভিডিওর লিংক দিন। একাধিক বাটন বানাতে, অন/অফ করতে ও সাইজ ছোট-বড় করতে পারবেন।
+            </p>
+          </div>
+          <ToggleSwitch checked={videoButtonsEnabled} onChange={setVideoButtonsEnabled} />
+        </div>
+
+        {/* Size Slider */}
+        <div className="rounded-xl border border-white/10 bg-[#101014] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-zinc-200">ভিডিও বাটনের সাইজ</label>
+            <span className="rounded-lg bg-rose-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-rose-300 tabular-nums">
+              {toBengaliDigits(videoButtonSizePx)} px
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setVideoButtonSizePx((v) => Math.max(24, v - 2))}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+              aria-label="ছোট করুন"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <input
+              type="range"
+              min={24}
+              max={64}
+              step={2}
+              value={videoButtonSizePx}
+              onChange={(e) => setVideoButtonSizePx(Number(e.target.value))}
+              className="w-full accent-rose-500 cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={() => setVideoButtonSizePx((v) => Math.min(64, v + 2))}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10"
+              aria-label="বড় করুন"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: 'ছোট (৩০)', val: 30 },
+              { label: 'মাঝারি (৩৮)', val: 38 },
+              { label: 'বড় (৪৬)', val: 46 },
+              { label: 'আরও বড় (৫৪)', val: 54 },
+            ].map((p) => (
+              <button
+                key={p.val}
+                type="button"
+                onClick={() => setVideoButtonSizePx(p.val)}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                  videoButtonSizePx === p.val
+                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                    : 'border-white/10 bg-white/5 text-zinc-400 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Dynamic list of video buttons */}
+        <div className="space-y-2.5">
+          {videoButtons.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-white/15 bg-[#101014] px-4 py-4 text-center text-xs text-zinc-400">
+              এখনো কোনো ভিডিও বাটন যোগ করা হয়নি। নিচের বাটন দিয়ে যোগ করুন।
+            </p>
+          ) : (
+            videoButtons.map((btn, idx) => (
+              <div
+                key={btn.id}
+                className="rounded-xl border border-white/10 bg-[#101014] p-3 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-200">
+                    ভিডিও বাটন #{toBengaliDigits(idx + 1)}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <ToggleSwitch
+                      checked={btn.enabled}
+                      onChange={(next) => handleUpdateVideoButton(btn.id, { enabled: next })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteVideoButton(btn.id)}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                      title="মুছুন"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={btn.label}
+                    onChange={(e) => handleUpdateVideoButton(btn.id, { label: e.target.value })}
+                    placeholder="লেখা (ফাঁকা রাখলে শুধু আইকন)"
+                    className="rounded-lg border border-white/15 bg-[#0A0A0D] px-3 py-2 text-xs text-white placeholder:text-zinc-500"
+                  />
+                  <input
+                    type="url"
+                    value={btn.url}
+                    onChange={(e) => handleUpdateVideoButton(btn.id, { url: e.target.value })}
+                    placeholder="যেকোনো ভিডিওর লিংক (YouTube/TikTok/FB...)"
+                    className="sm:col-span-2 rounded-lg border border-white/15 bg-[#0A0A0D] px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-500"
+                  />
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleAddVideoButton}
+          className="btn-3d btn-3d-ruby inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold"
+        >
+          <Plus className="h-4 w-4" />
+          <span>নতুন ভিডিও বাটন যোগ করুন</span>
+        </button>
       </div>
 
       {/* Key Generation Ad Count & Timing Controls */}

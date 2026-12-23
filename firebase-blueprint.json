@@ -77,6 +77,18 @@
           "type": "number",
           "description": "Minimum wait time in seconds before claiming a key (matches Cloudflare Worker 20s minimum)."
         },
+        "videoButtonsEnabled": {
+          "type": "boolean",
+          "description": "Whether header video buttons beside the site name are shown."
+        },
+        "videoButtonSizePx": {
+          "type": "number",
+          "description": "Height/size in pixels of header video buttons."
+        },
+        "videoButtons": {
+          "type": "array",
+          "description": "List of up to 10 video buttons (any http/https video link) displayed beside the site name."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",

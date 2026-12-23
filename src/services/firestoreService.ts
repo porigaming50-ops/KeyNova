@@ -22,6 +22,7 @@ import type {
   PlanDoc,
   PublicSettingsDoc,
   ServerClaimedKeyResponse,
+  VideoButtonItem,
 } from '../types/app.ts';
 
 export const DEFAULT_BANNER_300X250_CODE = `<script>
@@ -61,11 +62,32 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettingsDoc = {
   cardsTopOffsetPx: 16,
   requiredAdViews: 1,
   minWatchSeconds: 22,
+  videoButtonsEnabled: true,
+  videoButtonSizePx: 38,
+  videoButtons: [],
 };
 
-const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v3';
+const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v4';
 const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v2';
 const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v2';
+
+function sanitizeVideoButtons(raw: unknown): VideoButtonItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: VideoButtonItem[] = [];
+  for (let i = 0; i < Math.min(raw.length, 10); i += 1) {
+    const entry = raw[i] as Partial<VideoButtonItem> | null;
+    if (!entry || typeof entry !== 'object') continue;
+    const url = typeof entry.url === 'string' ? entry.url.trim().slice(0, 500) : '';
+    const id =
+      typeof entry.id === 'string' && entry.id.trim()
+        ? entry.id.trim().slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, '')
+        : `vid_${i + 1}`;
+    const label = typeof entry.label === 'string' ? entry.label.trim().slice(0, 32) : '';
+    const enabled = entry.enabled !== false;
+    items.push({ id: id || `vid_${i + 1}`, label, url, enabled });
+  }
+  return items;
+}
 
 function readJsonCache<T>(key: string): T | null {
   try {
@@ -163,6 +185,15 @@ function normalizePublicSettings(raw: Partial<PublicSettingsDoc>): PublicSetting
     cardsTopOffsetPx,
     requiredAdViews,
     minWatchSeconds,
+    videoButtonsEnabled:
+      typeof raw.videoButtonsEnabled === 'boolean'
+        ? raw.videoButtonsEnabled
+        : DEFAULT_PUBLIC_SETTINGS.videoButtonsEnabled,
+    videoButtonSizePx:
+      typeof raw.videoButtonSizePx === 'number' && Number.isFinite(raw.videoButtonSizePx)
+        ? Math.max(24, Math.min(64, Math.round(raw.videoButtonSizePx)))
+        : DEFAULT_PUBLIC_SETTINGS.videoButtonSizePx,
+    videoButtons: sanitizeVideoButtons(raw.videoButtons),
     updatedAt: raw.updatedAt,
     updatedBy: raw.updatedBy,
   };
@@ -239,6 +270,9 @@ export function subscribePublicSettings(
           cardsTopOffsetPx: next.cardsTopOffsetPx,
           requiredAdViews: next.requiredAdViews,
           minWatchSeconds: next.minWatchSeconds,
+          videoButtonsEnabled: next.videoButtonsEnabled,
+          videoButtonSizePx: next.videoButtonSizePx,
+          videoButtons: next.videoButtons,
         });
         onData(next);
       } else {
@@ -406,6 +440,9 @@ export async function savePublicSettings(settings: {
   cardsTopOffsetPx: number;
   requiredAdViews: number;
   minWatchSeconds: number;
+  videoButtonsEnabled: boolean;
+  videoButtonSizePx: number;
+  videoButtons: VideoButtonItem[];
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('অ্যাডমিন লগইন প্রয়োজন।');
@@ -413,6 +450,15 @@ export async function savePublicSettings(settings: {
   const cleanSmartlink = settings.smartlinkUrl.trim().slice(0, 500);
   if (cleanSmartlink && !/^https?:\/\//i.test(cleanSmartlink)) {
     throw new Error('Smartlink অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+  }
+  const cleanVideoButtons = sanitizeVideoButtons(settings.videoButtons).filter((btn) => {
+    if (!btn.url) return true;
+    return /^https?:\/\//i.test(btn.url);
+  });
+  for (const btn of settings.videoButtons) {
+    if (btn.url.trim() && !/^https?:\/\//i.test(btn.url.trim())) {
+      throw new Error('ভিডিও বাটনের লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+    }
   }
   try {
     await setDoc(doc(db, 'settings', 'public'), {
@@ -432,6 +478,9 @@ export async function savePublicSettings(settings: {
       cardsTopOffsetPx: Math.max(0, Math.min(240, Math.round(Number(settings.cardsTopOffsetPx) || 0))),
       requiredAdViews: Math.max(1, Math.min(20, Math.round(Number(settings.requiredAdViews) || 1))),
       minWatchSeconds: Math.max(20, Math.min(300, Math.round(Number(settings.minWatchSeconds) || 22))),
+      videoButtonsEnabled: Boolean(settings.videoButtonsEnabled),
+      videoButtonSizePx: Math.max(24, Math.min(64, Math.round(Number(settings.videoButtonSizePx) || 38))),
+      videoButtons: cleanVideoButtons,
       updatedAt: serverTimestamp(),
       updatedBy: uid,
     });

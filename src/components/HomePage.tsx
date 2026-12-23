@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  KeyRound,
+  Loader2,
+  Play,
+} from 'lucide-react';
 import type {
   PlanColorVariant,
   PlanDoc,
@@ -9,6 +18,8 @@ import type {
 } from '../types/app.ts';
 import { recordIssuedKeyInFirestore } from '../services/firestoreService.ts';
 import { fetchWithTimeout, parseJsonSafely } from '../utils/apiClient.ts';
+import { toBengaliDigits } from '../utils/bengali.ts';
+import { BrandLogo } from './BrandLogo.tsx';
 import { AdsterraSlot } from './AdsterraSlot.tsx';
 import { RewardedAdModal } from './RewardedAdModal.tsx';
 import { KeyPopupModal } from './KeyPopupModal.tsx';
@@ -23,6 +34,7 @@ interface HomePageProps {
 
 const VPLINK_SESSION_KEY = 'aquakey_vplink_pending_session';
 const DEVICE_ID_STORAGE_KEY = 'aquakey_device_id';
+const DEVICE_KEYS_PREFIX = 'aquakey_my_keys_v1_';
 const TELEGRAM_BOT_FALLBACK_URL = 'https://t.me/OfficialSupportBD';
 const SECRET_TAP_COUNT = 5;
 const SECRET_TAP_WINDOW_MS = 3000;
@@ -42,6 +54,77 @@ function readInitialDeviceId(): string {
   } catch {
     return '';
   }
+}
+
+/**
+ * Deterministic private storage bucket strictly scoped to the current deviceId
+ * so one user's generated keys can never appear under another deviceId.
+ */
+function getDeviceKeysStorageKey(devId: string): string {
+  const clean = devId.trim();
+  if (!clean) return '';
+  let h = 2166136261;
+  for (let i = 0; i < clean.length; i += 1) {
+    h ^= clean.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const safe = clean.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'dev';
+  return `${DEVICE_KEYS_PREFIX}${safe}_${(h >>> 0).toString(16)}`;
+}
+
+function loadActiveKeysForDevice(devId: string): ServerClaimedKeyResponse[] {
+  const key = getDeviceKeysStorageKey(devId);
+  if (!key) return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as unknown;
+    if (!Array.isArray(list)) return [];
+    const now = Date.now();
+    const active = list.filter((item): item is ServerClaimedKeyResponse => {
+      if (!item || typeof item !== 'object') return false;
+      const candidate = item as Partial<ServerClaimedKeyResponse>;
+      if (typeof candidate.key !== 'string' || !candidate.key.trim()) return false;
+      if (typeof candidate.expiresAt !== 'string') return false;
+      const expMs = Date.parse(candidate.expiresAt);
+      return Number.isFinite(expMs) && expMs > now;
+    });
+    if (active.length !== list.length) {
+      window.localStorage.setItem(key, JSON.stringify(active));
+    }
+    return active;
+  } catch {
+    return [];
+  }
+}
+
+function saveKeyForDevice(devId: string, item: ServerClaimedKeyResponse): ServerClaimedKeyResponse[] {
+  const key = getDeviceKeysStorageKey(devId);
+  if (!key) return [item];
+  const existing = loadActiveKeysForDevice(devId);
+  const deduped = [item, ...existing.filter((k) => k.key !== item.key && k.id !== item.id)].slice(
+    0,
+    30
+  );
+  try {
+    window.localStorage.setItem(key, JSON.stringify(deduped));
+  } catch {
+    // ignore storage quota errors
+  }
+  return deduped;
+}
+
+function formatRemainingBn(expiresAtIso: string, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.parse(expiresAtIso) - nowMs) / 1000));
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  const pad = (n: number) => toBengaliDigits(String(n).padStart(2, '0'));
+  if (days > 0) {
+    return `${toBengaliDigits(days)} দিন ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
 function getColorClass(variant: PlanColorVariant, index: number): string {
@@ -107,12 +190,17 @@ export function HomePage({
 }: HomePageProps) {
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [rewardedSession, setRewardedSession] = useState<ServerSessionStartResponse | null>(null);
+  const [deviceId, setDeviceId] = useState<string>(() => readInitialDeviceId());
+  const [activeKeys, setActiveKeys] = useState<ServerClaimedKeyResponse[]>(() =>
+    loadActiveKeysForDevice(readInitialDeviceId())
+  );
   const [issuedKey, setIssuedKey] = useState<ServerClaimedKeyResponse | null>(null);
   const [showKeyPopup, setShowKeyPopup] = useState(false);
+  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [notice, setNotice] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(null);
   const [verifyingReturn, setVerifyingReturn] = useState(false);
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
-  const [deviceId, setDeviceId] = useState<string>(() => readInitialDeviceId());
 
   const tapTimestampsRef = useRef<number[]>([]);
   const returnHandledRef = useRef(false);
@@ -132,6 +220,51 @@ export function HomePage({
       }
     }
   }, []);
+
+  // Re-load strictly this device's saved active keys whenever deviceId changes
+  useEffect(() => {
+    setActiveKeys(loadActiveKeysForDevice(deviceId));
+  }, [deviceId]);
+
+  // Live 1-second countdown + auto-pruning of expired keys
+  useEffect(() => {
+    if (activeKeys.length === 0) return;
+    const interval = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      setActiveKeys((prev) => {
+        const stillValid = prev.filter((k) => {
+          const exp = Date.parse(k.expiresAt);
+          return Number.isFinite(exp) && exp > current;
+        });
+        if (stillValid.length !== prev.length) {
+          const storageKey = getDeviceKeysStorageKey(deviceId);
+          if (storageKey) {
+            try {
+              window.localStorage.setItem(storageKey, JSON.stringify(stillValid));
+            } catch {
+              // ignore
+            }
+          }
+          return stillValid;
+        }
+        return prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeKeys.length, deviceId]);
+
+  const registerNewIssuedKey = useCallback(
+    (data: ServerClaimedKeyResponse) => {
+      const activeDev = (deviceId || readInitialDeviceId()).trim();
+      const updated = saveKeyForDevice(activeDev, data);
+      setActiveKeys(updated);
+      setNowMs(Date.now());
+      setIssuedKey(data);
+      setShowKeyPopup(true);
+    },
+    [deviceId]
+  );
 
   useEffect(() => {
     document.title = settings.siteName || 'AquaKey';
@@ -216,8 +349,7 @@ export function HomePage({
           console.error('Firestore key save failed:', fsErr);
         });
 
-        setIssuedKey(parsed.data);
-        setShowKeyPopup(true);
+        registerNewIssuedKey(parsed.data);
         setNotice({ type: 'success', text: 'যাচাই সফল হয়েছে! আপনার কি তৈরি।' });
         onNavigate('/');
       } catch (err) {
@@ -233,9 +365,9 @@ export function HomePage({
         setVerifyingReturn(false);
       }
     })();
-  }, [isReturnRoute, onNavigate]);
+  }, [isReturnRoute, onNavigate, registerNewIssuedKey]);
 
-  // Secret Admin Trigger: 5 taps on "AquaKey" name within 3 seconds
+  // Secret Admin Trigger: 5 taps on logo within 3 seconds
   const handleSecretBrandTap = () => {
     const now = Date.now();
     const recent = tapTimestampsRef.current.filter((t) => now - t <= SECRET_TAP_WINDOW_MS);
@@ -244,6 +376,17 @@ export function HomePage({
     if (recent.length >= SECRET_TAP_COUNT) {
       tapTimestampsRef.current = [];
       onNavigate('/admin');
+    }
+  };
+
+  const handleCopySavedKey = async (item: ServerClaimedKeyResponse) => {
+    try {
+      await navigator.clipboard.writeText(item.key);
+      setCopiedKeyId(item.id);
+      window.setTimeout(() => setCopiedKeyId((prev) => (prev === item.id ? null : prev)), 1800);
+    } catch {
+      setIssuedKey(item);
+      setShowKeyPopup(true);
     }
   };
 
@@ -341,6 +484,16 @@ export function HomePage({
     }
   };
 
+  const activeVideoButtons = useMemo(() => {
+    if (!settings.videoButtonsEnabled || !Array.isArray(settings.videoButtons)) return [];
+    return settings.videoButtons.filter(
+      (btn) => btn.enabled && btn.url && isSafeHttpUrl(btn.url.trim())
+    );
+  }, [settings.videoButtonsEnabled, settings.videoButtons]);
+
+  const videoBtnSize = Math.max(24, Math.min(64, Number(settings.videoButtonSizePx) || 38));
+  const videoIconSize = Math.max(13, Math.round(videoBtnSize * 0.44));
+
   const hasSocialBar = Boolean(settings.socialBarEnabled && settings.socialBarCode.trim());
   const topSpacerHeight =
     typeof settings.topAdSpacerPx === 'number' && Number.isFinite(settings.topAdSpacerPx)
@@ -366,17 +519,53 @@ export function HomePage({
         />
       )}
 
-      {/* Clean Minimal Charcoal Header with Top-Left Text Logo */}
+      {/* Clean Minimal Charcoal Header with Two-Tone Bold Geometric Logo & Video Buttons */}
       <header className="border-b border-white/10 bg-[#141417]">
-        <div className="mx-auto flex max-w-4xl items-center px-4 py-3.5 sm:px-6">
-          <button
-            type="button"
-            onClick={handleSecretBrandTap}
-            className="font-display text-2xl font-bold tracking-tight text-white select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60 rounded"
-            aria-label={settings.siteName}
-          >
-            {settings.siteName}
-          </button>
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2.5 px-4 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={handleSecretBrandTap}
+              className="rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+              aria-label={settings.siteName}
+            >
+              <BrandLogo name={settings.siteName} size="lg" />
+            </button>
+
+            {activeVideoButtons.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {activeVideoButtons.map((btn) => (
+                  <a
+                    key={btn.id}
+                    href={btn.url.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={btn.label || 'ভিডিও দেখুন'}
+                    aria-label={btn.label || 'ভিডিও দেখুন'}
+                    style={{
+                      height: `${videoBtnSize}px`,
+                      minWidth: `${videoBtnSize}px`,
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-400/45 bg-gradient-to-b from-rose-500 to-rose-700 px-2.5 text-white shadow-[0_6px_16px_-6px_rgba(244,63,94,0.65)] transition-transform hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5"
+                  >
+                    <Play
+                      className="shrink-0 fill-current"
+                      style={{ width: `${videoIconSize}px`, height: `${videoIconSize}px` }}
+                      aria-hidden="true"
+                    />
+                    {btn.label.trim() && (
+                      <span
+                        className="font-bold whitespace-nowrap leading-none"
+                        style={{ fontSize: `${Math.max(11, Math.round(videoBtnSize * 0.34))}px` }}
+                      >
+                        {btn.label.trim()}
+                      </span>
+                    )}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -464,17 +653,63 @@ export function HomePage({
           </div>
         )}
 
-        {/* Quick reopen trigger if user closed their newly issued key popup */}
-        {issuedKey && (
-          <div className="mt-6 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setShowKeyPopup(true)}
-              className="rounded-xl border border-white/15 bg-[#1C1C21] px-4 py-2 text-sm font-medium text-amber-300 transition-colors hover:border-amber-400/50 hover:text-amber-200"
-            >
-              শেষ প্রাপ্ত কি দেখুন ({issuedKey.planLabel})
-            </button>
-          </div>
+        {/* Private Active Keys Panel — Persists across refresh until exact expiration, strictly per deviceId */}
+        {activeKeys.length > 0 && (
+          <section className="mt-7 space-y-3" aria-label="আপনার সক্রিয় কি">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-white sm:text-base">
+                <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <span>আপনার সক্রিয় কি ({toBengaliDigits(activeKeys.length)})</span>
+              </h2>
+              <span className="text-[11px] text-zinc-400">শুধু আপনার এই ডিভাইসেই দেখা যায়</span>
+            </div>
+
+            <div className="space-y-2.5">
+              {activeKeys.map((item) => {
+                const isCopied = copiedKeyId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="charcoal-surface-strong rounded-2xl p-3.5 border border-emerald-500/25 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-amber-300">{item.planLabel}</span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300 tabular-nums">
+                        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>বাকি: {formatRemainingBn(item.expiresAt, nowMs)}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E0E11] px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIssuedKey(item);
+                          setShowKeyPopup(true);
+                        }}
+                        className="min-w-0 flex-1 truncate text-left font-mono text-sm font-semibold text-white hover:text-amber-200"
+                        title="পুরো কি দেখুন"
+                      >
+                        {item.key}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySavedKey(item)}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                          isCopied
+                            ? 'bg-emerald-500 text-zinc-950'
+                            : 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                        }`}
+                      >
+                        {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{isCopied ? 'কপি হয়েছে' : 'কপি'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {/* Always-below-cards ad container (in normal document flow so adding more cards pushes ads down) */}
@@ -514,8 +749,7 @@ export function HomePage({
           onClose={() => setRewardedSession(null)}
           onKeyIssued={(data) => {
             setRewardedSession(null);
-            setIssuedKey(data);
-            setShowKeyPopup(true);
+            registerNewIssuedKey(data);
           }}
         />
       )}

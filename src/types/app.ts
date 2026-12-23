@@ -1,6 +1,13 @@
 export type DurationUnit = 'minute' | 'hour' | 'day';
 export type PlanColorVariant = 'gold' | 'emerald' | 'ruby';
 
+export interface VideoButtonItem {
+  id: string;
+  label: string;
+  url: string;
+  enabled: boolean;
+}
+
 export interface PublicSettingsDoc {
   siteName: string;
   subtitle: string;
@@ -18,6 +25,9 @@ export interface PublicSettingsDoc {
   cardsTopOffsetPx: number;
   requiredAdViews: number;
   minWatchSeconds: number;
+  videoButtonsEnabled: boolean;
+  videoButtonSizePx: number;
+  videoButtons: VideoButtonItem[];
   updatedAt?: unknown;
   updatedBy?: string;
 }

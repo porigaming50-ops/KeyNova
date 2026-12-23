@@ -11,6 +11,8 @@ import {
   X,
   Eye,
   EyeOff,
+  ChevronDown,
+  Clock,
 } from 'lucide-react';
 import type { DurationUnit, PlanColorVariant, PlanDoc } from '../../types/app.ts';
 import {
@@ -69,6 +71,22 @@ export function AdminPlansFirestoreTab({
   const [busy, setBusy] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [timePickerOpen, setTimePickerOpen] = useState(false);
+
+  const MINUTES_LIST = Array.from({ length: 60 }, (_, i) => i + 1);
+  const HOURS_LIST = Array.from({ length: 24 }, (_, i) => i + 1);
+  const DAYS_LIST = Array.from({ length: 30 }, (_, i) => i + 1);
+
+  const selectDurationFromPicker = (value: number, unit: DurationUnit) => {
+    const autoLabel = `${toBengaliDigits(value)} ${unitLabelBn(unit)}`;
+    setForm((f) => ({
+      ...f,
+      durationValue: value,
+      durationUnit: unit,
+      label: autoLabel,
+    }));
+    setTimePickerOpen(false);
+  };
 
   const syncButtonToWorker = async (payload: {
     id: string;
@@ -166,6 +184,7 @@ export function AdminPlansFirestoreTab({
   const cancel = () => {
     setShowAdd(false);
     setEditingPlan(null);
+    setTimePickerOpen(false);
     setForm(EMPTY_FORM);
   };
 
@@ -420,75 +439,175 @@ export function AdminPlansFirestoreTab({
         </div>
       </div>
 
-      {/* Add / Edit Form */}
+      {/* Add / Edit Modal (always pops open right in view on mobile & desktop) */}
       {(showAdd || editingPlan) && (
-        <form onSubmit={(e) => void handleSubmit(e)} className="charcoal-surface-strong rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-bold text-white">
-              {editingPlan ? 'বাটন এডিট করুন' : 'নতুন বাটন যোগ করুন'}
-            </h3>
-            <button type="button" onClick={cancel} className="text-zinc-400 hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div>
-              <label className="block text-xs text-zinc-300 mb-1">বাটনের লেখা</label>
-              <input
-                type="text"
-                value={form.label}
-                onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-                placeholder="যেমন: ২ ঘণ্টা"
-                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-zinc-300 mb-1">সময়ের মান</label>
-              <input
-                type="number"
-                min={1}
-                max={10000}
-                required
-                value={form.durationValue}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, durationValue: Math.max(1, Number(e.target.value) || 1) }))
-                }
-                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-zinc-300 mb-1">একক</label>
-              <select
-                value={form.durationUnit}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, durationUnit: e.target.value as DurationUnit }))
-                }
-                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) cancel();
+          }}
+        >
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="charcoal-surface-strong animate-modal-in max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-2 flex items-center justify-between border-b border-white/10 bg-[#1C1C20] px-5 py-3.5">
+              <h3 className="text-base font-bold text-white">
+                {editingPlan ? `বাটন এডিট করুন (${editingPlan.label})` : 'নতুন বাটন যোগ করুন'}
+              </h3>
+              <button
+                type="button"
+                onClick={cancel}
+                aria-label="বন্ধ করুন"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 text-zinc-300 hover:bg-white/10 hover:text-white"
               >
-                <option value="minute">মিনিট</option>
-                <option value="hour">ঘণ্টা</option>
-                <option value="day">দিন</option>
-              </select>
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            <div>
-              <label className="block text-xs text-zinc-300 mb-1">3D রং</label>
-              <select
-                value={form.colorVariant}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, colorVariant: e.target.value as PlanColorVariant }))
-                }
-                className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
-              >
-                <option value="gold">সোনালি (Gold)</option>
-                <option value="emerald">পান্না (Emerald)</option>
-                <option value="ruby">রুবি (Ruby)</option>
-              </select>
+            {/* 3-Column Duration Picker Dropdown + Label + 3D Color */}
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-200 mb-1.5">
+                  সময় বাছাই করুন (ক্লিক করলে মিনিট / ঘণ্টা / দিন লিস্ট খুলবে)
+                </label>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setTimePickerOpen((o) => !o)}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#101014] px-3.5 py-2.5 text-left text-sm font-semibold text-white hover:border-amber-400/70"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Clock className="h-4 w-4 text-amber-400" />
+                      <span className="tabular-nums">
+                        {toBengaliDigits(form.durationValue)} {unitLabelBn(form.durationUnit)}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-amber-300 transition-transform ${
+                        timePickerOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {timePickerOpen && (
+                    <div className="mt-2 rounded-xl border border-white/15 bg-[#0C0C10] p-3 shadow-2xl">
+                      <div className="grid grid-cols-3 gap-2">
+                        {/* Column 1: 1–60 Minutes */}
+                        <div className="flex flex-col">
+                          <div className="mb-1.5 rounded-lg bg-amber-500/15 py-1 text-center text-[11px] font-bold text-amber-300">
+                            মিনিট (১–৬০)
+                          </div>
+                          <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
+                            {MINUTES_LIST.map((m) => {
+                              const selected = form.durationUnit === 'minute' && form.durationValue === m;
+                              return (
+                                <button
+                                  key={`m-${m}`}
+                                  type="button"
+                                  onClick={() => selectDurationFromPicker(m, 'minute')}
+                                  className={`w-full rounded-lg px-2 py-1.5 text-center text-xs font-medium tabular-nums transition-colors ${
+                                    selected
+                                      ? 'bg-amber-400 font-bold text-zinc-950'
+                                      : 'bg-white/[0.03] text-zinc-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {toBengaliDigits(m)} মিনিট
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Column 2: 1–24 Hours */}
+                        <div className="flex flex-col">
+                          <div className="mb-1.5 rounded-lg bg-emerald-500/15 py-1 text-center text-[11px] font-bold text-emerald-300">
+                            ঘণ্টা (১–২৪)
+                          </div>
+                          <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
+                            {HOURS_LIST.map((h) => {
+                              const selected = form.durationUnit === 'hour' && form.durationValue === h;
+                              return (
+                                <button
+                                  key={`h-${h}`}
+                                  type="button"
+                                  onClick={() => selectDurationFromPicker(h, 'hour')}
+                                  className={`w-full rounded-lg px-2 py-1.5 text-center text-xs font-medium tabular-nums transition-colors ${
+                                    selected
+                                      ? 'bg-emerald-400 font-bold text-zinc-950'
+                                      : 'bg-white/[0.03] text-zinc-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {toBengaliDigits(h)} ঘণ্টা
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Column 3: 1–30 Days */}
+                        <div className="flex flex-col">
+                          <div className="mb-1.5 rounded-lg bg-rose-500/15 py-1 text-center text-[11px] font-bold text-rose-300">
+                            দিন (১–৩০)
+                          </div>
+                          <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
+                            {DAYS_LIST.map((d) => {
+                              const selected = form.durationUnit === 'day' && form.durationValue === d;
+                              return (
+                                <button
+                                  key={`d-${d}`}
+                                  type="button"
+                                  onClick={() => selectDurationFromPicker(d, 'day')}
+                                  className={`w-full rounded-lg px-2 py-1.5 text-center text-xs font-medium tabular-nums transition-colors ${
+                                    selected
+                                      ? 'bg-rose-400 font-bold text-zinc-950'
+                                      : 'bg-white/[0.03] text-zinc-200 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {toBengaliDigits(d)} দিন
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs text-zinc-300 mb-1">
+                    কার্ডের লেখা (স্বয়ংক্রিয়ভাবে বসে, চাইলে বদলাতে পারবেন)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.label}
+                    onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                    placeholder="যেমন: ২ ঘণ্টা"
+                    className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-300 mb-1">3D রং</label>
+                  <select
+                    value={form.colorVariant}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, colorVariant: e.target.value as PlanColorVariant }))
+                    }
+                    className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white"
+                  >
+                    <option value="gold">সোনালি (Gold)</option>
+                    <option value="emerald">পান্না (Emerald)</option>
+                    <option value="ruby">রুবি (Ruby)</option>
+                  </select>
+                </div>
+              </div>
             </div>
-          </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
@@ -651,7 +770,8 @@ export function AdminPlansFirestoreTab({
               বাতিল
             </button>
           </div>
-        </form>
+          </form>
+        </div>
       )}
 
       {/* Plans List */}

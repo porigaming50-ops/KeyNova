@@ -45,6 +45,7 @@ service cloud.firestore {
           'popunderEnabled', 'popunderCode',
           'smartlinkEnabled', 'smartlinkUrl',
           'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
+          'videoButtonsEnabled', 'videoButtonSizePx', 'videoButtons',
           'updatedAt', 'updatedBy'
         ])
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
@@ -63,6 +64,9 @@ service cloud.firestore {
         && (!('cardsTopOffsetPx' in data) || (data.cardsTopOffsetPx is number && data.cardsTopOffsetPx >= 0 && data.cardsTopOffsetPx <= 240))
         && (!('requiredAdViews' in data) || (data.requiredAdViews is number && data.requiredAdViews >= 1 && data.requiredAdViews <= 20))
         && (!('minWatchSeconds' in data) || (data.minWatchSeconds is number && data.minWatchSeconds >= 3 && data.minWatchSeconds <= 300))
+        && (!('videoButtonsEnabled' in data) || data.videoButtonsEnabled is bool)
+        && (!('videoButtonSizePx' in data) || (data.videoButtonSizePx is number && data.videoButtonSizePx >= 24 && data.videoButtonSizePx <= 64))
+        && (!('videoButtons' in data) || (data.videoButtons is list && data.videoButtons.size() <= 10))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 128;
     }
@@ -160,6 +164,7 @@ service cloud.firestore {
           'popunderEnabled', 'popunderCode',
           'smartlinkEnabled', 'smartlinkUrl',
           'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
+          'videoButtonsEnabled', 'videoButtonSizePx', 'videoButtons',
           'updatedAt', 'updatedBy'
         ]);
 
