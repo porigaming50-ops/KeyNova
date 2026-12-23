@@ -40,8 +40,8 @@ const TABS: Array<{ id: AdminTab; num: number; label: string; hint: string }> = 
   {
     id: 'ads_slots',
     num: 2,
-    label: 'Adsterra ও সাইট নাম',
-    hint: 'হেডারের নিচের Native Banner, তলার Banner কোড এবং চালু/বন্ধ সুইচ নিয়ন্ত্রণ করুন।',
+    label: 'অ্যাড কোড ও সাইট নাম',
+    hint: 'Social Bar, Banner 300x250, Native Banner, Popunder, Smartlink ও প্রতি কি-তে অ্যাড সংখ্যা নিয়ন্ত্রণ করুন।',
   },
   {
     id: 'api',
@@ -349,7 +349,7 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
             <AdminPlansFirestoreTab plans={plans} adminFetch={adminFetch} onNotify={notify} />
           )}
           {activeTab === 'ads_slots' && (
-            <AdminSettingsFirestoreTab settings={settings} onNotify={notify} />
+            <AdminSettingsFirestoreTab settings={settings} plans={plans} onNotify={notify} />
           )}
           {activeTab === 'api' && (
             <AdminWorkerTab

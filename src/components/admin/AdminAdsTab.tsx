@@ -198,16 +198,16 @@ export function AdminAdsTab({ adminFetch, onNotify }: AdminAdsTabProps) {
 
           <div>
             <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-              ন্যূনতম দেখার সময় (সেকেন্ড)
+              ন্যূনতম দেখার সময় (সর্বনিম্ন ২০ সে.)
             </label>
             <input
               type="number"
-              min={3}
-              max={120}
+              min={20}
+              max={300}
               value={ads.minWatchSeconds}
               onChange={(e) =>
                 setAds((a) =>
-                  a ? { ...a, minWatchSeconds: Math.max(3, Number(e.target.value) || 10) } : a
+                  a ? { ...a, minWatchSeconds: Math.max(20, Number(e.target.value) || 22) } : a
                 )
               }
               className="w-full rounded-lg border border-white/15 bg-[#101014] px-3.5 py-2.5 text-sm text-white tabular-nums focus:border-amber-400 focus:outline-none"

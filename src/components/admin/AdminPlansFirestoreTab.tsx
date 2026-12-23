@@ -39,6 +39,8 @@ interface FormState {
   dailyTotalLimit: number;
   dailyUserLimit: number;
   vplinkUrl: string;
+  useVplink: boolean;
+  normalAdsEnabled: boolean;
   minReturnSeconds: number;
 }
 
@@ -51,7 +53,9 @@ const EMPTY_FORM: FormState = {
   dailyTotalLimit: 0,
   dailyUserLimit: 5,
   vplinkUrl: '',
-  minReturnSeconds: 8,
+  useVplink: false,
+  normalAdsEnabled: true,
+  minReturnSeconds: 22,
 };
 
 export function AdminPlansFirestoreTab({
@@ -153,7 +157,9 @@ export function AdminPlansFirestoreTab({
       dailyTotalLimit: plan.dailyTotalLimit,
       dailyUserLimit: plan.dailyUserLimit,
       vplinkUrl: plan.vplinkUrl,
-      minReturnSeconds: plan.minReturnSeconds,
+      useVplink: plan.useVplink,
+      normalAdsEnabled: plan.normalAdsEnabled,
+      minReturnSeconds: Math.max(20, plan.minReturnSeconds || 22),
     });
   };
 
@@ -169,6 +175,10 @@ export function AdminPlansFirestoreTab({
       form.label.trim() || `${toBengaliDigits(form.durationValue)} ${unitLabelBn(form.durationUnit)}`;
     if (form.vplinkUrl.trim() && !/^https?:\/\//i.test(form.vplinkUrl.trim())) {
       onNotify('VPLink অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।', 'error');
+      return;
+    }
+    if (form.useVplink && !form.vplinkUrl.trim()) {
+      onNotify('VPLink সুইচ চালু করলে একটি বৈধ VPLink লিংক বসাতে হবে।', 'error');
       return;
     }
 
@@ -261,6 +271,54 @@ export function AdminPlansFirestoreTab({
           'success'
         );
       }
+    } catch {
+      onNotify('অবস্থা পরিবর্তন করা যায়নি।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleVplink = async (plan: PlanDoc) => {
+    const nextUseVplink = !plan.useVplink;
+    if (nextUseVplink && !plan.vplinkUrl.trim()) {
+      openEdit(plan);
+      onNotify('VPLink চালু করতে আগে এই বাটনে একটি VPLink লিংক বসান।', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updatePlanInFirestore(
+        plan.id,
+        {
+          useVplink: nextUseVplink,
+          normalAdsEnabled: nextUseVplink ? false : true,
+        },
+        plan
+      );
+      onNotify(
+        nextUseVplink
+          ? `"${plan.label}": VPLink চালু ও নরমাল অ্যাড বন্ধ করা হয়েছে।`
+          : `"${plan.label}": নরমাল অ্যাড চালু ও VPLink বন্ধ করা হয়েছে।`,
+        'success'
+      );
+    } catch {
+      onNotify('অবস্থা পরিবর্তন করা যায়নি।', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleNormalAds = async (plan: PlanDoc) => {
+    setBusy(true);
+    const nextVal = !plan.normalAdsEnabled;
+    try {
+      await updatePlanInFirestore(plan.id, { normalAdsEnabled: nextVal }, plan);
+      onNotify(
+        nextVal
+          ? `"${plan.label}": নরমাল অ্যাড চালু করা হয়েছে।`
+          : `"${plan.label}": নরমাল অ্যাড বন্ধ করা হয়েছে।`,
+        'success'
+      );
     } catch {
       onNotify('অবস্থা পরিবর্তন করা যায়নি।', 'error');
     } finally {
@@ -462,31 +520,108 @@ export function AdminPlansFirestoreTab({
             </div>
 
             <div>
-              <label className="block text-xs text-zinc-300 mb-1">ন্যূনতম ফেরার সময় (সেকেন্ড)</label>
+              <label className="block text-xs text-zinc-300 mb-1">
+                ন্যূনতম ফেরার সময় (সর্বনিম্ন ২০ সে.)
+              </label>
               <input
                 type="number"
-                min={3}
+                min={20}
                 max={300}
                 value={form.minReturnSeconds}
                 onChange={(e) =>
-                  setForm((f) => ({ ...f, minReturnSeconds: Math.max(3, Number(e.target.value) || 8) }))
+                  setForm((f) => ({ ...f, minReturnSeconds: Math.max(20, Number(e.target.value) || 22) }))
                 }
                 className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 text-sm text-white tabular-nums"
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs text-zinc-300 mb-1">
-              VPLink লিংক (ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে Rewarded Ad চলবে)
-            </label>
-            <input
-              type="url"
-              value={form.vplinkUrl}
-              onChange={(e) => setForm((f) => ({ ...f, vplinkUrl: e.target.value }))}
-              placeholder="https://vplink.in/your-short-link"
-              className="w-full rounded-xl border border-white/15 bg-[#101014] px-3 py-2.5 font-mono text-sm text-white placeholder:text-zinc-600"
-            />
+          {/* Per-card VPLink vs Normal Ads Switches */}
+          <div className="rounded-xl border border-white/10 bg-[#101014] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-white">এই কার্ডে VPLink ব্যবহার করুন</p>
+                <p className="text-[11px] text-zinc-400">
+                  চালু করলে স্বয়ংক্রিয়ভাবে নরমাল অ্যাড বন্ধ হয়ে যাবে (নিচের সুইচ দিয়ে চাইলে আবার চালু/বন্ধ করতে পারবেন)।
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.useVplink}
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    useVplink: !f.useVplink,
+                    normalAdsEnabled: !f.useVplink ? false : true,
+                  }))
+                }
+                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  form.useVplink
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                    : 'border-white/15 bg-white/5 text-zinc-400'
+                }`}
+              >
+                <span
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    form.useVplink ? 'bg-amber-400' : 'bg-zinc-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                      form.useVplink ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span>{form.useVplink ? 'VPLink চালু' : 'VPLink বন্ধ'}</span>
+              </button>
+            </div>
+
+            {form.useVplink && (
+              <div>
+                <label className="block text-xs text-zinc-300 mb-1">VPLink লিংক</label>
+                <input
+                  type="url"
+                  value={form.vplinkUrl}
+                  onChange={(e) => setForm((f) => ({ ...f, vplinkUrl: e.target.value }))}
+                  placeholder="https://vplink.in/your-short-link"
+                  className="w-full rounded-xl border border-white/15 bg-[#0A0A0D] px-3 py-2.5 font-mono text-sm text-white placeholder:text-zinc-600"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+              <div>
+                <p className="text-xs font-semibold text-zinc-200">এই কার্ডের নরমাল অ্যাড (Smartlink ও পপআপ ব্যানার)</p>
+                <p className="text-[11px] text-zinc-500">
+                  VPLink ব্যবহার করলে এটি বন্ধ রাখুন যেন শুধু VPLink চলে।
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.normalAdsEnabled}
+                onClick={() => setForm((f) => ({ ...f, normalAdsEnabled: !f.normalAdsEnabled }))}
+                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  form.normalAdsEnabled
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                    : 'border-rose-400/35 bg-rose-500/10 text-rose-200'
+                }`}
+              >
+                <span
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    form.normalAdsEnabled ? 'bg-emerald-500' : 'bg-zinc-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                      form.normalAdsEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span>{form.normalAdsEnabled ? 'চালু' : 'বন্ধ'}</span>
+              </button>
+            </div>
           </div>
 
           <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
@@ -536,7 +671,8 @@ export function AdminPlansFirestoreTab({
                       <span className="text-lg font-bold text-white">{plan.label}</span>
                       <span className="text-xs text-zinc-400">
                         · {colorLabel(plan.colorVariant)} ·{' '}
-                        {plan.vplinkUrl ? 'VPLink চালু' : 'Rewarded Ad'}
+                        {plan.useVplink && plan.vplinkUrl ? 'VPLink চালু' : 'Smartlink / Rewarded Ad'} ·{' '}
+                        নরমাল অ্যাড: {plan.normalAdsEnabled ? 'চালু' : 'বন্ধ'}
                       </span>
                       <span
                         className={`text-xs font-semibold ${
@@ -549,8 +685,34 @@ export function AdminPlansFirestoreTab({
                     <p className="text-xs text-zinc-400">
                       মোট সীমা: {plan.dailyTotalLimit === 0 ? 'সীমাহীন' : toBengaliDigits(plan.dailyTotalLimit)} ·
                       প্রতি ব্যবহারকারী: {plan.dailyUserLimit === 0 ? 'সীমাহীন' : toBengaliDigits(plan.dailyUserLimit)} ·
-                      ন্যূনতম সময়: {toBengaliDigits(plan.minReturnSeconds)} সে.
+                      ন্যূনতম সময়: {toBengaliDigits(Math.max(20, plan.minReturnSeconds))} সে.
                     </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleVplink(plan)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          plan.useVplink && plan.vplinkUrl
+                            ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                            : 'border-white/15 bg-white/5 text-zinc-300 hover:bg-white/10'
+                        }`}
+                      >
+                        VPLink: {plan.useVplink && plan.vplinkUrl ? 'চালু' : 'বন্ধ'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleNormalAds(plan)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          plan.normalAdsEnabled
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                            : 'border-rose-400/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
+                        }`}
+                      >
+                        নরমাল অ্যাড: {plan.normalAdsEnabled ? 'চালু' : 'বন্ধ'}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">

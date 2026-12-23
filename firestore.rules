@@ -41,6 +41,10 @@ service cloud.firestore {
           'siteName', 'subtitle',
           'adsterraBannerEnabled', 'adsterraBannerCode',
           'adsterraNativeEnabled', 'adsterraNativeCode',
+          'socialBarEnabled', 'socialBarCode',
+          'popunderEnabled', 'popunderCode',
+          'smartlinkEnabled', 'smartlinkUrl',
+          'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
           'updatedAt', 'updatedBy'
         ])
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 60
@@ -49,6 +53,16 @@ service cloud.firestore {
         && data.adsterraBannerCode is string && data.adsterraBannerCode.size() <= 8000
         && data.adsterraNativeEnabled is bool
         && data.adsterraNativeCode is string && data.adsterraNativeCode.size() <= 8000
+        && (!('socialBarEnabled' in data) || data.socialBarEnabled is bool)
+        && (!('socialBarCode' in data) || (data.socialBarCode is string && data.socialBarCode.size() <= 8000))
+        && (!('popunderEnabled' in data) || data.popunderEnabled is bool)
+        && (!('popunderCode' in data) || (data.popunderCode is string && data.popunderCode.size() <= 8000))
+        && (!('smartlinkEnabled' in data) || data.smartlinkEnabled is bool)
+        && (!('smartlinkUrl' in data) || (data.smartlinkUrl is string && data.smartlinkUrl.size() <= 500 && (data.smartlinkUrl == '' || data.smartlinkUrl.matches('^https?://.*'))))
+        && (!('topAdSpacerPx' in data) || (data.topAdSpacerPx is number && data.topAdSpacerPx >= 0 && data.topAdSpacerPx <= 320))
+        && (!('cardsTopOffsetPx' in data) || (data.cardsTopOffsetPx is number && data.cardsTopOffsetPx >= 0 && data.cardsTopOffsetPx <= 240))
+        && (!('requiredAdViews' in data) || (data.requiredAdViews is number && data.requiredAdViews >= 1 && data.requiredAdViews <= 20))
+        && (!('minWatchSeconds' in data) || (data.minWatchSeconds is number && data.minWatchSeconds >= 3 && data.minWatchSeconds <= 300))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 128;
     }
@@ -64,6 +78,7 @@ service cloud.firestore {
           'id', 'label', 'durationValue', 'durationUnit', 'durationSeconds',
           'colorVariant', 'isPublished', 'sortOrder',
           'dailyTotalLimit', 'dailyUserLimit', 'vplinkUrl', 'minReturnSeconds',
+          'useVplink', 'normalAdsEnabled',
           'createdAt', 'updatedAt', 'updatedBy'
         ])
         && isValidId(data.id) && data.id == planId
@@ -79,6 +94,8 @@ service cloud.firestore {
         && data.vplinkUrl is string && data.vplinkUrl.size() <= 500
         && (data.vplinkUrl == '' || data.vplinkUrl.matches('^https?://.*'))
         && data.minReturnSeconds is number && data.minReturnSeconds >= 3 && data.minReturnSeconds <= 300
+        && (!('useVplink' in data) || data.useVplink is bool)
+        && (!('normalAdsEnabled' in data) || data.normalAdsEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() <= 128;
@@ -139,6 +156,10 @@ service cloud.firestore {
           'siteName', 'subtitle',
           'adsterraBannerEnabled', 'adsterraBannerCode',
           'adsterraNativeEnabled', 'adsterraNativeCode',
+          'socialBarEnabled', 'socialBarCode',
+          'popunderEnabled', 'popunderCode',
+          'smartlinkEnabled', 'smartlinkUrl',
+          'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
           'updatedAt', 'updatedBy'
         ]);
 
@@ -168,6 +189,7 @@ service cloud.firestore {
           'label', 'durationValue', 'durationUnit', 'durationSeconds',
           'colorVariant', 'isPublished', 'sortOrder',
           'dailyTotalLimit', 'dailyUserLimit', 'vplinkUrl', 'minReturnSeconds',
+          'useVplink', 'normalAdsEnabled',
           'updatedAt', 'updatedBy'
         ]);
 

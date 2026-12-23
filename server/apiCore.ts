@@ -233,7 +233,7 @@ function getDefaultAdConfig(): AdConfigResponse {
     providerLabel: (process.env.AD_PROVIDER_LABEL || 'সুরক্ষিত রিওয়ার্ডেড অ্যাড (সার্ভার যাচাইকৃত)').trim(),
     appId: (process.env.AD_APP_ID || '').trim(),
     unitId: (process.env.AD_UNIT_ID || '').trim(),
-    minWatchSeconds: Math.max(3, Math.min(120, Number(process.env.AD_MIN_WATCH_SECONDS) || 10)),
+    minWatchSeconds: Math.max(20, Math.min(300, Number(process.env.AD_MIN_WATCH_SECONDS) || 22)),
     requireS2sWebhook: process.env.AD_REQUIRE_S2S === 'true',
     rateLimitMaxPerHour: Math.max(1, Math.min(200, Number(process.env.AD_RATE_LIMIT_MAX_PER_HOUR) || 12)),
     rateLimitCooldownSeconds: Math.max(0, Math.min(3600, Number(process.env.AD_RATE_LIMIT_COOLDOWN_SECONDS) || 20)),
@@ -412,8 +412,23 @@ export async function handleApiRequest(req: Request): Promise<Response> {
 
     const planLabel = sanitizeString(body.label, 48) || 'অ্যাক্সেস কি';
     const durationSeconds = Math.max(60, Math.min(864000000, Math.floor(Number(body.durationSeconds) || 7200)));
-    const minReturnSeconds = Math.max(3, Math.min(300, Math.floor(Number(body.minReturnSeconds) || 8)));
-    const rawVplink = sanitizeString(body.vplinkUrl, 500);
+    const minReturnSeconds = Math.max(20, Math.min(300, Math.floor(Number(body.minReturnSeconds) || 22)));
+    const requestedMinWatch = Math.max(20, Math.min(300, Math.floor(Number(body.minWatchSeconds) || ads.minWatchSeconds || 22)));
+    const requiredAdViews = Math.max(1, Math.min(20, Math.floor(Number(body.requiredAdViews) || 1)));
+    const normalAdsEnabled = body.normalAdsEnabled !== false;
+    const rawVplink = body.useVplink === false ? '' : sanitizeString(body.vplinkUrl, 500);
+    const rawSmartlink = normalAdsEnabled ? sanitizeString(body.smartlinkUrl, 500) : '';
+    let validatedSmartlink = '';
+    if (rawSmartlink) {
+      try {
+        const parsedSl = new URL(rawSmartlink);
+        if (parsedSl.protocol === 'https:' || parsedSl.protocol === 'http:') {
+          validatedSmartlink = parsedSl.toString();
+        }
+      } catch {
+        validatedSmartlink = '';
+      }
+    }
 
     const isVplink = rawVplink.length > 0;
     let validatedVplinkUrl = '';
@@ -442,12 +457,11 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       return jsonResponse({ error: API_FAILED_MSG, code: 'WORKER_ERROR' }, 502);
     }
 
+    // Matches Cloudflare worker.js: 20s minimum wait, 30m session expiry
     const nowMs = Date.now();
-    const expiresAtMs = nowMs + 20 * 60 * 1000;
+    const expiresAtMs = nowMs + 30 * 60 * 1000;
     const sessionId = `ses-${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-    const requiredSec = isVplink
-      ? minReturnSeconds
-      : Math.max(3, Math.min(120, Number(ads.minWatchSeconds) || 10));
+    const requiredSec = isVplink ? minReturnSeconds : requestedMinWatch;
     const flowMethod: 'vplink' | 'rewarded_ad' = isVplink ? 'vplink' : 'rewarded_ad';
 
     const signedNonce = signSessionToken({
@@ -474,6 +488,9 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         durationSeconds,
         redirectUrl: isVplink ? validatedVplinkUrl : null,
         requiredSeconds: requiredSec,
+        requiredAdViews: isVplink ? 1 : requiredAdViews,
+        smartlinkUrl: isVplink ? '' : validatedSmartlink,
+        normalAdsEnabled,
         provider: ads.provider,
         providerLabel: ads.providerLabel,
         unitId: ads.unitId,
@@ -523,17 +540,17 @@ export async function handleApiRequest(req: Request): Promise<Response> {
     }
     if (Date.now() > verified.expiresAtMs) {
       return jsonResponse(
-        { error: 'সেশনের মেয়াদ শেষ হয়ে গেছে। মেইন পেজ থেকে আবার চেষ্টা করুন।', code: 'SESSION_EXPIRED' },
+        { error: '৩০ মিনিটের বেশি সময় পার হওয়ায় সেশনের মেয়াদ শেষ হয়েছে। মেইন পেজ থেকে আবার চেষ্টা করুন।', code: 'SESSION_EXPIRED' },
         410
       );
     }
 
     const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
-    const requiredSec = Math.max(3, verified.requiredSec);
+    const requiredSec = Math.max(20, verified.requiredSec);
     if (elapsedSec < requiredSec) {
       return jsonResponse(
         {
-          error: `অস্বাভাবিক দ্রুত ফিরে আসায় সেশনটি বাতিল করা হয়েছে (সর্বনিম্ন ${requiredSec} সেকেন্ড প্রয়োজন)। অনুগ্রহ করে মেইন পেজ থেকে সঠিকভাবে সম্পন্ন করুন।`,
+          error: `কমপক্ষে ${requiredSec} সেকেন্ড অপেক্ষা করতে হবে (আরও ${Math.ceil(requiredSec - elapsedSec)} সেকেন্ড)। অনুগ্রহ করে মেইন পেজ থেকে সঠিকভাবে সম্পন্ন করুন।`,
           code: 'RETURN_TOO_FAST',
         },
         403
@@ -607,7 +624,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।' }, 403);
     }
     if (Date.now() > verified.expiresAtMs) {
-      return jsonResponse({ error: 'সেশনের মেয়াদ শেষ হয়ে গেছে।' }, 410);
+      return jsonResponse({ error: '৩০ মিনিটের বেশি সময় পার হওয়ায় সেশনের মেয়াদ শেষ হয়েছে।' }, 410);
     }
     if (ads.requireS2sWebhook) {
       return jsonResponse(
@@ -620,8 +637,8 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       );
     }
     const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
-    const requiredSec = Math.max(3, verified.requiredSec);
-    if (elapsedSec < requiredSec - 0.75) {
+    const requiredSec = Math.max(20, verified.requiredSec);
+    if (elapsedSec < requiredSec - 0.5) {
       return jsonResponse(
         {
           verified: false,
@@ -654,13 +671,13 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       return jsonResponse({ error: 'অবৈধ সেশন যাচাই।' }, 403);
     }
     if (Date.now() > verified.expiresAtMs) {
-      return jsonResponse({ error: 'সেশনের মেয়াদ শেষ হয়ে গেছে।' }, 410);
+      return jsonResponse({ error: '৩০ মিনিটের বেশি সময় পার হওয়ায় সেশনের মেয়াদ শেষ হয়েছে।' }, 410);
     }
 
     const elapsedSec = (Date.now() - verified.startedAtMs) / 1000;
-    const requiredSec = Math.max(3, verified.requiredSec);
-    if (elapsedSec < requiredSec - 0.75) {
-      return jsonResponse({ error: 'বিজ্ঞাপন যাচাই সম্পন্ন না হওয়া পর্যন্ত কি তৈরি হবে না।' }, 403);
+    const requiredSec = Math.max(20, verified.requiredSec);
+    if (elapsedSec < requiredSec - 0.5) {
+      return jsonResponse({ error: `কমপক্ষে ${requiredSec} সেকেন্ড অপেক্ষা না করা পর্যন্ত কি তৈরি হবে না।` }, 403);
     }
 
     const workerSession = providedWorkerSession || verified.workerSession;
@@ -897,7 +914,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         providerLabel: sanitizeString(body.providerLabel, 100, current.providerLabel),
         appId: sanitizeString(body.appId, 160),
         unitId: sanitizeString(body.unitId, 200),
-        minWatchSeconds: Math.max(3, Math.min(120, Math.floor(Number(body.minWatchSeconds) || current.minWatchSeconds))),
+        minWatchSeconds: Math.max(20, Math.min(300, Math.floor(Number(body.minWatchSeconds) || current.minWatchSeconds))),
         requireS2sWebhook: Boolean(body.requireS2sWebhook),
         rateLimitMaxPerHour: Math.max(1, Math.min(200, Math.floor(Number(body.rateLimitMaxPerHour) || current.rateLimitMaxPerHour))),
         rateLimitCooldownSeconds: Math.max(0, Math.min(3600, Math.floor(Number(body.rateLimitCooldownSeconds ?? current.rateLimitCooldownSeconds)))),

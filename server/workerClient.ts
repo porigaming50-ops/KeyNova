@@ -61,45 +61,92 @@ export function getWorkerConfigStatus(): WorkerConfigStatus {
   };
 }
 
-export function translateWorkerErrorToBn(rawError: string, status?: number): string {
-  const text = (rawError || '').toLowerCase();
+function extractSafeErrorCode(rawError: string): string {
+  const cleaned = (rawError || '').trim();
+  if (!cleaned || cleaned.length > 48) return '';
+  if (!/^[a-zA-Z0-9_.:-]+$/.test(cleaned)) return '';
+  // Never echo anything that looks like a long token/secret
+  if (cleaned.length > 28 && !cleaned.includes('_') && !cleaned.includes('-')) return '';
+  return cleaned;
+}
 
-  if (status === 401 || text.includes('unauthorized') || text.includes('invalid secret') || text.includes('bad secret') || text.includes('invalid token') || text.includes('bad token')) {
+export function translateWorkerErrorToBn(rawError: string, status?: number): string {
+  const raw = (rawError || '').trim();
+  const text = raw.toLowerCase().replace(/[_-]+/g, ' ');
+  const safeCode = extractSafeErrorCode(raw);
+  const codeSuffix = safeCode ? ` (${safeCode})` : '';
+
+  if (
+    status === 401 ||
+    text.includes('unauthorized') ||
+    text.includes('invalid secret') ||
+    text.includes('bad secret') ||
+    text.includes('invalid token') ||
+    text.includes('bad token')
+  ) {
     if (text.includes('secret')) return 'SITE_SECRET সঠিক নয়। সার্ভার Environment Variables-এ মান যাচাই করুন।';
     if (text.includes('token') || text.includes('bearer')) return 'ADMIN_TOKEN সঠিক নয়। সার্ভার Environment Variables-এ মান যাচাই করুন।';
     return 'অনুমোদন ব্যর্থ হয়েছে। সার্ভার Environment Variables-এ SITE_SECRET ও ADMIN_TOKEN যাচাই করুন।';
   }
-  if (status === 403 || text.includes('forbidden')) {
-    return 'এই অনুরোধের অনুমতি নেই। Secrets যাচাই করুন।';
-  }
-  if (text.includes('device limit') || text.includes('per device') || text.includes('dailydevice')) {
+  if (text.includes('device limit') || text.includes('per device') || text.includes('dailydevice') || text.includes('daily device')) {
     return 'আজকের জন্য এই ডিভাইসে সর্বোচ্চ কি নেওয়ার সীমা শেষ হয়েছে।';
   }
-  if (text.includes('daily limit') || text.includes('total limit') || text.includes('dailytotal') || text.includes('quota')) {
+  if (text.includes('daily limit') || text.includes('total limit') || text.includes('dailytotal') || text.includes('daily total') || text.includes('quota')) {
     return 'এই বাটনের আজকের মোট কি সীমা শেষ হয়ে গেছে। আগামীকাল আবার চেষ্টা করুন।';
   }
   if (text.includes('limit') || text.includes('too many') || status === 429) {
-    return 'আজকের কি নেওয়ার সীমা শেষ হয়ে গেছে অথবা অনেক বেশি চেষ্টা করা হয়েছে।';
+    return `আজকের কি নেওয়ার সীমা শেষ হয়ে গেছে অথবা অনেক বেশি চেষ্টা করা হয়েছে।${codeSuffix}`;
   }
-  if (text.includes('button not found') || text.includes('unknown button') || text.includes('no such button')) {
-    return 'এই বাটনটি Worker-এ পাওয়া যায়নি। অ্যাডমিন প্যানেল থেকে সব বাটন সিঙ্ক করুন।';
+  if (
+    text.includes('too fast') ||
+    text.includes('too soon') ||
+    text.includes('too early') ||
+    text.includes('early') ||
+    text.includes('wait') ||
+    text.includes('not ready') ||
+    text.includes('cooldown') ||
+    text.includes('min time')
+  ) {
+    return `খুব দ্রুত অনুরোধ করা হয়েছে। বিজ্ঞাপন/সময় শেষ না হওয়া পর্যন্ত অপেক্ষা করে আবার চেষ্টা করুন।${codeSuffix}`;
   }
-  if (text.includes('inactive') || text.includes('disabled')) {
+  if (
+    text.includes('button not found') ||
+    text.includes('unknown button') ||
+    text.includes('no such button') ||
+    text.includes('no button') ||
+    text.includes('bad button') ||
+    text.includes('invalid button')
+  ) {
+    return `এই বাটনটি Worker-এ পাওয়া যায়নি। অ্যাডমিন প্যানেল থেকে "সব বাটন Worker-এ সিঙ্ক করুন" চাপুন।${codeSuffix}`;
+  }
+  if (text.includes('inactive') || text.includes('disabled') || text.includes('button off') || text.includes('closed')) {
     return 'এই বাটনটি বর্তমানে বন্ধ আছে।';
   }
-  if (text.includes('already claimed') || text.includes('already used') || text.includes('consumed') || text.includes('used session')) {
+  if (
+    text.includes('already claimed') ||
+    text.includes('already used') ||
+    text.includes('consumed') ||
+    text.includes('used session') ||
+    text.includes('already')
+  ) {
     return 'এই সেশনটি দিয়ে ইতিমধ্যে কি নেওয়া হয়েছে।';
   }
   if (text.includes('session expired') || text.includes('expired')) {
     return 'সেশনের মেয়াদ শেষ হয়ে গেছে। আবার বাটনে ক্লিক করে শুরু করুন।';
   }
-  if (text.includes('session') && (text.includes('invalid') || text.includes('not found') || text.includes('missing'))) {
-    return 'বৈধ সেশন পাওয়া যায়নি। মেইন পেজ থেকে আবার চেষ্টা করুন।';
+  if (
+    text.includes('session') &&
+    (text.includes('invalid') || text.includes('not found') || text.includes('missing') || text.includes('bad'))
+  ) {
+    return `বৈধ সেশন পাওয়া যায়নি। মেইন পেজ থেকে আবার চেষ্টা করুন।${codeSuffix}`;
   }
-  if (text.includes('device') && (text.includes('invalid') || text.includes('missing') || text.includes('required'))) {
+  if (text.includes('device') && (text.includes('invalid') || text.includes('missing') || text.includes('required') || text.includes('bad'))) {
     return 'ডিভাইস আইডি পাওয়া যায়নি। টেলিগ্রাম বট থেকে আবার চেষ্টা করুন।';
   }
-  if (text.includes('not found') || text.includes('hint') && text.includes('missing')) {
+  if (text.includes('origin') || text.includes('referer') || text.includes('cors')) {
+    return `Worker এই ডোমেইন বা অনুরোধটি আটকে দিয়েছে। Worker-এর নিয়ম যাচাই করুন।${codeSuffix}`;
+  }
+  if (text.includes('not found') || (text.includes('hint') && text.includes('missing'))) {
     return 'তালিকায় এই কি-টি খুঁজে পাওয়া যায়নি।';
   }
   if (text.includes('already revoked')) {
@@ -108,13 +155,16 @@ export function translateWorkerErrorToBn(rawError: string, status?: number): str
   if (text.includes('timeout') || text.includes('aborted')) {
     return 'Worker সার্ভারের সময়সীমা শেষ হয়েছে। আবার চেষ্টা করুন।';
   }
+  if (status === 403 || text.includes('forbidden')) {
+    return `Worker এই অনুরোধটি বাতিল করেছে।${codeSuffix || ' Worker-এর /claim নিয়ম বা সময়সীমা যাচাই করুন।'}`;
+  }
   if (status === 404) {
     return 'Worker-এর ঠিকানা বা এন্ডপয়েন্ট পাওয়া যায়নি। WORKER_URL যাচাই করুন।';
   }
   if (status && status >= 500) {
     return 'Worker সার্ভারে অভ্যন্তরীণ ত্রুটি হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
   }
-  return 'Worker অনুরোধ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।';
+  return `Worker অনুরোধ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।${codeSuffix}`;
 }
 
 export type WorkerCallResult<T = Record<string, unknown>> =

@@ -32,7 +32,50 @@
         "adsterraNativeCode": {
           "type": "string",
           "maxLength": 8000,
-          "description": "Adsterra Native Banner snippet rendered inside a sandboxed iframe."
+          "description": "Adsterra Native Banner snippet rendered inside a sandboxed iframe below cards."
+        },
+        "socialBarEnabled": {
+          "type": "boolean",
+          "description": "Whether the top reserved Social Bar notification ad slot is active."
+        },
+        "socialBarCode": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Social Bar script snippet rendered inside the reserved top ad band."
+        },
+        "popunderEnabled": {
+          "type": "boolean",
+          "description": "Whether the public-only Popunder script is active."
+        },
+        "popunderCode": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Popunder script snippet loaded only on the public homepage."
+        },
+        "smartlinkEnabled": {
+          "type": "boolean",
+          "description": "Whether Smartlink is used inside the key generation ad step."
+        },
+        "smartlinkUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Direct Smartlink URL opened by users during the ad verification step."
+        },
+        "topAdSpacerPx": {
+          "type": "number",
+          "description": "Reserved top space height in pixels above header so Social Bar never covers site name or buttons."
+        },
+        "cardsTopOffsetPx": {
+          "type": "number",
+          "description": "Vertical spacing in pixels between the header and the button cards grid, adjustable live from Admin Panel."
+        },
+        "requiredAdViews": {
+          "type": "number",
+          "description": "Number of required ad views before claiming a key on normal ad cards."
+        },
+        "minWatchSeconds": {
+          "type": "number",
+          "description": "Minimum wait time in seconds before claiming a key (matches Cloudflare Worker 20s minimum)."
         },
         "updatedAt": {
           "type": "string",
@@ -58,7 +101,7 @@
     },
     "Plan": {
       "title": "Plan",
-      "description": "Duration button configuration with VPLink, daily limits, 3D color variant, and publish state.",
+      "description": "Duration button configuration with VPLink, per-card ad toggles, daily limits, 3D color variant, and publish state.",
       "type": "object",
       "properties": {
         "id": {
@@ -101,6 +144,12 @@
         "vplinkUrl": {
           "type": "string",
           "maxLength": 500
+        },
+        "useVplink": {
+          "type": "boolean"
+        },
+        "normalAdsEnabled": {
+          "type": "boolean"
         },
         "minReturnSeconds": {
           "type": "number"

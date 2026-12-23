@@ -1,26 +1,52 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { X, Loader2, AlertTriangle, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { X, Loader2, AlertTriangle, RefreshCw, CheckCircle2, ExternalLink } from 'lucide-react';
 import type { ServerClaimedKeyResponse, ServerSessionStartResponse } from '../types/app.ts';
 import { recordIssuedKeyInFirestore } from '../services/firestoreService.ts';
 import { toBengaliDigits } from '../utils/bengali.ts';
 import { fetchWithTimeout, parseJsonSafely } from '../utils/apiClient.ts';
+import { AdsterraSlot } from './AdsterraSlot.tsx';
 
 interface RewardedAdModalProps {
   session: ServerSessionStartResponse;
+  bannerEnabled?: boolean;
+  bannerCode?: string;
   onClose: () => void;
   onKeyIssued: (data: ServerClaimedKeyResponse) => void;
 }
 
 type ModalStage = 'playing' | 'waiting_webhook' | 'verifying' | 'claiming' | 'error';
 
-export function RewardedAdModal({ session, onClose, onKeyIssued }: RewardedAdModalProps) {
+function getSafeSmartlink(raw?: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function RewardedAdModal({
+  session,
+  bannerEnabled = false,
+  bannerCode = '',
+  onClose,
+  onKeyIssued,
+}: RewardedAdModalProps) {
+  const safeSmartlink = session.normalAdsEnabled === false ? '' : getSafeSmartlink(session.smartlinkUrl);
+  const requiredViews = safeSmartlink ? Math.max(1, Math.floor(session.requiredAdViews || 1)) : 0;
+  const requiredSeconds = Math.max(20, Math.floor(session.requiredSeconds || 22));
+
   const [stage, setStage] = useState<ModalStage>('playing');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [adsOpened, setAdsOpened] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
 
   const timerRef = useRef<number | null>(null);
   const pollRef = useRef<number | null>(null);
   const startedAtMsRef = useRef<number>(Date.now());
+  const autoClaimTriggeredRef = useRef(false);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current !== null) {
@@ -123,20 +149,30 @@ export function RewardedAdModal({ session, onClose, onKeyIssued }: RewardedAdMod
     startedAtMsRef.current = Date.now();
     timerRef.current = window.setInterval(() => {
       const diffSec = (Date.now() - startedAtMsRef.current) / 1000;
-      if (diffSec >= session.requiredSeconds) {
-        setElapsedSec(session.requiredSeconds);
+      if (diffSec >= requiredSeconds) {
+        setElapsedSec(requiredSeconds);
         if (timerRef.current !== null) {
           window.clearInterval(timerRef.current);
           timerRef.current = null;
         }
-        void verifyCompletion(false);
       } else {
         setElapsedSec(diffSec);
       }
-    }, 150);
+    }, 200);
 
     return () => clearTimers();
-  }, [clearTimers, session.requiredSeconds, verifyCompletion]);
+  }, [clearTimers, requiredSeconds]);
+
+  // Trigger verification & claim ONLY when both minimum 20s+ wait AND required Smartlink views finish
+  useEffect(() => {
+    if (stage !== 'playing' || autoClaimTriggeredRef.current) return;
+    const timerDone = elapsedSec >= requiredSeconds;
+    const adsDone = requiredViews === 0 || adsOpened >= requiredViews;
+    if (timerDone && adsDone) {
+      autoClaimTriggeredRef.current = true;
+      void verifyCompletion(false);
+    }
+  }, [adsOpened, elapsedSec, requiredSeconds, requiredViews, stage, verifyCompletion]);
 
   useEffect(() => {
     if (stage !== 'waiting_webhook') return;
@@ -151,19 +187,24 @@ export function RewardedAdModal({ session, onClose, onKeyIssued }: RewardedAdMod
     };
   }, [stage, verifyCompletion]);
 
-  const remainingSec = Math.max(0, Math.ceil(session.requiredSeconds - elapsedSec));
+  const handleSmartlinkClick = () => {
+    setAdsOpened((prev) => prev + 1);
+  };
+
+  const remainingSec = Math.max(0, Math.ceil(requiredSeconds - elapsedSec));
   const progressPct = Math.min(
     100,
-    Math.max(0, (elapsedSec / Math.max(1, session.requiredSeconds)) * 100)
+    Math.max(0, (elapsedSec / Math.max(1, requiredSeconds)) * 100)
   );
+  const viewsRemaining = Math.max(0, requiredViews - adsOpened);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="charcoal-surface-strong animate-modal-in w-full max-w-sm rounded-2xl p-6 shadow-2xl">
+      <div className="charcoal-surface-strong animate-modal-in max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-2xl p-5 shadow-2xl sm:p-6">
         <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
           <div>
             <h2 className="text-lg font-bold text-white">বিজ্ঞাপন যাচাই</h2>
@@ -179,24 +220,64 @@ export function RewardedAdModal({ session, onClose, onKeyIssued }: RewardedAdMod
           </button>
         </div>
 
-        <div className="pt-5">
+        <div className="pt-4">
           {stage === 'playing' && (
             <div className="space-y-4 text-center">
-              <div className="rounded-xl border border-white/10 bg-[#111113] p-5">
+              <div className="rounded-xl border border-white/10 bg-[#111113] p-4 space-y-2">
                 <p className="text-sm font-medium text-zinc-300">
-                  {session.providerLabel || 'অনুমোদিত রিওয়ার্ডেড বিজ্ঞাপন'}
+                  {safeSmartlink
+                    ? `বিজ্ঞাপন দেখুন ও সময় শেষ হলেই কি তৈরি হবে`
+                    : session.providerLabel || 'অনুমোদিত রিওয়ার্ডেড বিজ্ঞাপন'}
                 </p>
-                <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-amber-300">
-                  {toBengaliDigits(remainingSec)} সেকেন্ড
+                <p className="font-mono text-2xl font-bold tabular-nums text-amber-300">
+                  {remainingSec > 0 ? `${toBengaliDigits(remainingSec)} সেকেন্ড` : 'সময় সম্পন্ন!'}
                 </p>
-                <p className="mt-1 text-xs text-zinc-500">শেষ হলেই কি তৈরি হবে</p>
+                {requiredViews > 0 && (
+                  <p className="text-xs font-semibold text-zinc-300">
+                    বিজ্ঞাপন সম্পন্ন: {toBengaliDigits(Math.min(adsOpened, requiredViews))} /{' '}
+                    {toBengaliDigits(requiredViews)}
+                  </p>
+                )}
+                <p className="text-[11px] text-zinc-500">
+                  {viewsRemaining > 0
+                    ? `কি পেতে আরও ${toBengaliDigits(viewsRemaining)}বার নিচের বাটনে বিজ্ঞাপন দেখুন।`
+                    : 'অপেক্ষা শেষ হলেই স্বয়ংক্রিয়ভাবে কি তৈরি হবে।'}
+                </p>
               </div>
+
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-rose-400 transition-[width] duration-150"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
+
+              {safeSmartlink && viewsRemaining > 0 && (
+                <a
+                  href={safeSmartlink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleSmartlinkClick}
+                  className="btn-3d btn-3d-emerald inline-flex w-full items-center justify-center gap-2 px-5 py-3 text-sm font-bold"
+                >
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  <span>
+                    বিজ্ঞাপন দেখুন ({toBengaliDigits(adsOpened + 1)}/{toBengaliDigits(requiredViews)})
+                  </span>
+                </a>
+              )}
+
+              {bannerEnabled && bannerCode.trim() && (
+                <div className="pt-1">
+                  <AdsterraSlot
+                    enabled={bannerEnabled}
+                    code={bannerCode}
+                    slotLabel="Modal Banner 300x250"
+                    minHeightPx={250}
+                    variant="banner300x250"
+                  />
+                </div>
+              )}
             </div>
           )}
 

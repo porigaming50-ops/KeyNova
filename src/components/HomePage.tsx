@@ -51,6 +51,53 @@ function getColorClass(variant: PlanColorVariant, index: number): string {
   return index % 3 === 0 ? 'btn-3d-gold' : index % 3 === 1 ? 'btn-3d-emerald' : 'btn-3d-ruby';
 }
 
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely attaches admin-configured Popunder <script> tags strictly on the public homepage.
+ * Admin Panel (/admin) never mounts HomePage so ad scripts never load in admin context.
+ */
+function usePublicPopunderScript(enabled: boolean, code: string) {
+  useEffect(() => {
+    const trimmed = code.trim();
+    if (!enabled || !trimmed) return;
+
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(trimmed, 'text/html');
+    const sourceScripts = Array.from(parsed.querySelectorAll('script'));
+    const appended: HTMLScriptElement[] = [];
+
+    for (const srcTag of sourceScripts) {
+      const srcAttr = srcTag.getAttribute('src')?.trim() || '';
+      if (srcAttr) {
+        if (!isSafeHttpUrl(srcAttr)) continue;
+        const el = document.createElement('script');
+        el.src = srcAttr;
+        el.async = true;
+        if (srcTag.hasAttribute('data-cfasync')) {
+          el.setAttribute('data-cfasync', srcTag.getAttribute('data-cfasync') || 'false');
+        }
+        el.setAttribute('data-aquakey-ad', 'popunder');
+        document.body.appendChild(el);
+        appended.push(el);
+      }
+    }
+
+    return () => {
+      for (const el of appended) {
+        el.remove();
+      }
+    };
+  }, [enabled, code]);
+}
+
 export function HomePage({
   settings,
   plans,
@@ -69,6 +116,9 @@ export function HomePage({
 
   const tapTimestampsRef = useRef<number[]>([]);
   const returnHandledRef = useRef(false);
+
+  // Load Popunder strictly on public homepage when admin enabled it
+  usePublicPopunderScript(settings.popunderEnabled, settings.popunderCode);
 
   useEffect(() => {
     const fromUrl = (new URLSearchParams(window.location.search).get('device') || '').trim().slice(0, 128);
@@ -205,6 +255,14 @@ export function HomePage({
       window.location.assign(TELEGRAM_BOT_FALLBACK_URL);
       return;
     }
+
+    const useVplinkForCard = Boolean(plan.useVplink && plan.vplinkUrl.trim());
+    const normalAdsForCard = useVplinkForCard ? Boolean(plan.normalAdsEnabled) : true;
+    const effectiveSmartlink =
+      normalAdsForCard && settings.smartlinkEnabled && isSafeHttpUrl(settings.smartlinkUrl.trim())
+        ? settings.smartlinkUrl.trim()
+        : '';
+
     setBusyPlanId(plan.id);
     try {
       const res = await fetchWithTimeout(
@@ -219,8 +277,13 @@ export function HomePage({
             durationSeconds: plan.durationSeconds,
             dailyTotalLimit: plan.dailyTotalLimit,
             dailyUserLimit: plan.dailyUserLimit,
-            vplinkUrl: plan.vplinkUrl,
-            minReturnSeconds: plan.minReturnSeconds,
+            vplinkUrl: useVplinkForCard ? plan.vplinkUrl.trim() : '',
+            useVplink: useVplinkForCard,
+            normalAdsEnabled: normalAdsForCard,
+            minReturnSeconds: Math.max(20, plan.minReturnSeconds || 22),
+            minWatchSeconds: Math.max(20, settings.minWatchSeconds || 22),
+            requiredAdViews: normalAdsForCard ? Math.max(1, settings.requiredAdViews || 1) : 1,
+            smartlinkUrl: effectiveSmartlink,
           }),
         },
         15000
@@ -258,8 +321,13 @@ export function HomePage({
         return;
       }
 
-      // No VPLink set -> open rewarded ad verification modal
-      setRewardedSession(data);
+      // Normal ad / Smartlink verification modal
+      setRewardedSession({
+        ...data,
+        smartlinkUrl: effectiveSmartlink,
+        requiredAdViews: normalAdsForCard ? Math.max(1, settings.requiredAdViews || 1) : 1,
+        normalAdsEnabled: normalAdsForCard,
+      });
     } catch (err) {
       const isTimeout = err instanceof Error && err.name === 'AbortError';
       setNotice({
@@ -273,8 +341,31 @@ export function HomePage({
     }
   };
 
+  const hasSocialBar = Boolean(settings.socialBarEnabled && settings.socialBarCode.trim());
+  const topSpacerHeight =
+    typeof settings.topAdSpacerPx === 'number' && Number.isFinite(settings.topAdSpacerPx)
+      ? Math.max(0, Math.min(320, settings.topAdSpacerPx))
+      : 118;
+  const cardsTopOffsetPx =
+    typeof settings.cardsTopOffsetPx === 'number' && Number.isFinite(settings.cardsTopOffsetPx)
+      ? Math.max(0, Math.min(240, settings.cardsTopOffsetPx))
+      : 16;
+  const hasBanner300x250 = Boolean(settings.adsterraBannerEnabled && settings.adsterraBannerCode.trim());
+  const hasNativeBanner = Boolean(settings.adsterraNativeEnabled && settings.adsterraNativeCode.trim());
+
   return (
     <div className="flex min-h-screen flex-col bg-[#111113] text-zinc-100">
+      {/* Top Reserved Ad Band for Social Bar / Notification Ads (height controlled live from Admin Panel) */}
+      {hasSocialBar && topSpacerHeight > 0 && (
+        <AdsterraSlot
+          enabled={settings.socialBarEnabled}
+          code={settings.socialBarCode}
+          slotLabel="Social Bar বিজ্ঞাপন"
+          minHeightPx={topSpacerHeight}
+          variant="socialbar"
+        />
+      )}
+
       {/* Clean Minimal Charcoal Header with Top-Left Text Logo */}
       <header className="border-b border-white/10 bg-[#141417]">
         <div className="mx-auto flex max-w-4xl items-center px-4 py-3.5 sm:px-6">
@@ -289,19 +380,10 @@ export function HomePage({
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pt-3 pb-6 sm:px-6">
-        {/* Adsterra Native Banner Slot (right below header, reserved space, never overlaps) */}
-        {settings.adsterraNativeEnabled && settings.adsterraNativeCode.trim() && (
-          <div className="mb-4">
-            <AdsterraSlot
-              enabled={settings.adsterraNativeEnabled}
-              code={settings.adsterraNativeCode}
-              slotLabel="Native Banner বিজ্ঞাপন"
-              minHeightPx={96}
-            />
-          </div>
-        )}
-
+      <main
+        className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-24 sm:px-6"
+        style={{ paddingTop: `${cardsTopOffsetPx}px` }}
+      >
         {/* Status / Verification Notice */}
         {apiConnected === false && !notice && !verifyingReturn && (
           <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-100">
@@ -339,7 +421,7 @@ export function HomePage({
           <p className="mb-3 text-base font-medium text-zinc-300">{settings.subtitle}</p>
         )}
 
-        {/* 3 Equal 3D Buttons Per Row (Gold, Emerald, Ruby) — Always Visible */}
+        {/* 3 Equal 3D Buttons Per Row (Gold, Emerald, Ruby) — Always Visible & NEVER Covered */}
         {plansLoading ? (
           <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
             {[0, 1, 2].map((i) => (
@@ -354,7 +436,7 @@ export function HomePage({
             <p className="text-base font-semibold text-white">বর্তমানে কোনো বাটন প্রকাশিত নেই</p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+          <div className="relative z-10 grid grid-cols-3 gap-2.5 sm:gap-4">
             {plans.map((plan, index) => {
               const colorClass = getColorClass(plan.colorVariant, index);
               const isBusy = busyPlanId === plan.id;
@@ -395,26 +477,40 @@ export function HomePage({
           </div>
         )}
 
-        {/* Spacer pushes bottom banner cleanly to bottom of page */}
-        <div className="flex-1" />
+        {/* Always-below-cards ad container (in normal document flow so adding more cards pushes ads down) */}
+        {(hasBanner300x250 || hasNativeBanner) && (
+          <section className="mt-10 space-y-6" aria-label="বিজ্ঞাপন বিভাগ">
+            {hasBanner300x250 && (
+              <AdsterraSlot
+                enabled={settings.adsterraBannerEnabled}
+                code={settings.adsterraBannerCode}
+                slotLabel="Banner 300x250 বিজ্ঞাপন"
+                minHeightPx={250}
+                variant="banner300x250"
+              />
+            )}
 
-        {/* Adsterra Banner Slot at Bottom of Page (in-flow, never floating/popup) */}
-        {settings.adsterraBannerEnabled && settings.adsterraBannerCode.trim() && (
-          <div className="mt-8">
-            <AdsterraSlot
-              enabled={settings.adsterraBannerEnabled}
-              code={settings.adsterraBannerCode}
-              slotLabel="Banner বিজ্ঞাপন"
-              minHeightPx={90}
-            />
-          </div>
+            {hasNativeBanner && (
+              <AdsterraSlot
+                enabled={settings.adsterraNativeEnabled}
+                code={settings.adsterraNativeCode}
+                slotLabel="Native Banner বিজ্ঞাপন"
+                minHeightPx={180}
+                variant="native"
+              />
+            )}
+          </section>
         )}
       </main>
 
-      {/* Rewarded Ad Modal (shown only when button has no VPLink) */}
+      {/* Rewarded Ad / Smartlink Verification Modal */}
       {rewardedSession && (
         <RewardedAdModal
           session={rewardedSession}
+          bannerEnabled={
+            rewardedSession.normalAdsEnabled !== false && hasBanner300x250
+          }
+          bannerCode={settings.adsterraBannerCode}
           onClose={() => setRewardedSession(null)}
           onKeyIssued={(data) => {
             setRewardedSession(null);

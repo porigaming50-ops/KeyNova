@@ -24,18 +24,48 @@ import type {
   ServerClaimedKeyResponse,
 } from '../types/app.ts';
 
+export const DEFAULT_BANNER_300X250_CODE = `<script>
+  atOptions = {
+    'key' : '2af9aef5986619625cf280b759a8cb9e',
+    'format' : 'iframe',
+    'height' : 250,
+    'width' : 300,
+    'params' : {}
+  };
+</script>
+<script data-cfasync="false" src="https://bicea.org/22/2af9aef5986619625cf280b759a8cb9e"></script>`;
+
+export const DEFAULT_NATIVE_BANNER_CODE = `<script async fetchpriority="high" data-cfasync="false" src="https://bicea.org/21/26a3f596a6f0fd31620c12d4f2a461c1"></script>
+<div id="container-26a3f596a6f0fd31620c12d4f2a461c1"></div>`;
+
+export const DEFAULT_SOCIAL_BAR_CODE = `<script data-cfasync="false" src="https://bicea.org/14/7aa28c584df2f2d7f4c71fdfa640482d"></script>`;
+
+export const DEFAULT_POPUNDER_CODE = `<script data-cfasync="false" src="https://afders.org/1/1c543b7ef5fb5b3e6d8628639794d009"></script>`;
+
+export const DEFAULT_SMARTLINK_URL = 'https://full-measure.org/4/a8d2e88b9da8df6604b60d8c177e9f06';
+
 export const DEFAULT_PUBLIC_SETTINGS: PublicSettingsDoc = {
   siteName: 'AquaKey',
   subtitle: '',
-  adsterraBannerEnabled: false,
-  adsterraBannerCode: '',
-  adsterraNativeEnabled: false,
-  adsterraNativeCode: '',
+  adsterraBannerEnabled: true,
+  adsterraBannerCode: DEFAULT_BANNER_300X250_CODE,
+  adsterraNativeEnabled: true,
+  adsterraNativeCode: DEFAULT_NATIVE_BANNER_CODE,
+  socialBarEnabled: true,
+  socialBarCode: DEFAULT_SOCIAL_BAR_CODE,
+  popunderEnabled: true,
+  popunderCode: DEFAULT_POPUNDER_CODE,
+  smartlinkEnabled: true,
+  smartlinkUrl: DEFAULT_SMARTLINK_URL,
+  topAdSpacerPx: 118,
+  cardsTopOffsetPx: 16,
+  requiredAdViews: 1,
+  minWatchSeconds: 22,
 };
 
-const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v1';
-const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v1';
-const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v1';
+const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v3';
+const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v2';
+const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v2';
 
 function readJsonCache<T>(key: string): T | null {
   try {
@@ -55,17 +85,93 @@ function writeJsonCache(key: string, value: unknown): void {
   }
 }
 
+function normalizePublicSettings(raw: Partial<PublicSettingsDoc>): PublicSettingsDoc {
+  // Detect whether the doc was saved with the new 5-ad schema.
+  // Old pre-v2 Firestore docs had empty banner/native strings with enabled:false.
+  const hasV2Schema = 'socialBarCode' in raw || 'popunderCode' in raw || 'smartlinkUrl' in raw;
+
+  const topAdSpacerPx =
+    typeof raw.topAdSpacerPx === 'number' && Number.isFinite(raw.topAdSpacerPx)
+      ? Math.max(0, Math.min(320, Math.round(raw.topAdSpacerPx)))
+      : DEFAULT_PUBLIC_SETTINGS.topAdSpacerPx;
+  const cardsTopOffsetPx =
+    typeof raw.cardsTopOffsetPx === 'number' && Number.isFinite(raw.cardsTopOffsetPx)
+      ? Math.max(0, Math.min(240, Math.round(raw.cardsTopOffsetPx)))
+      : DEFAULT_PUBLIC_SETTINGS.cardsTopOffsetPx;
+  const requiredAdViews =
+    typeof raw.requiredAdViews === 'number' && Number.isFinite(raw.requiredAdViews)
+      ? Math.max(1, Math.min(20, Math.round(raw.requiredAdViews)))
+      : DEFAULT_PUBLIC_SETTINGS.requiredAdViews;
+  const minWatchSeconds =
+    typeof raw.minWatchSeconds === 'number' && Number.isFinite(raw.minWatchSeconds)
+      ? Math.max(20, Math.min(300, Math.round(raw.minWatchSeconds)))
+      : DEFAULT_PUBLIC_SETTINGS.minWatchSeconds;
+
+  const hasSavedBanner =
+    typeof raw.adsterraBannerCode === 'string' && raw.adsterraBannerCode.trim().length > 0;
+  const hasSavedNative =
+    typeof raw.adsterraNativeCode === 'string' && raw.adsterraNativeCode.trim().length > 0;
+
+  return {
+    siteName: typeof raw.siteName === 'string' && raw.siteName.trim() ? raw.siteName : 'AquaKey',
+    subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : '',
+    adsterraBannerEnabled:
+      hasV2Schema || hasSavedBanner
+        ? Boolean(raw.adsterraBannerEnabled)
+        : DEFAULT_PUBLIC_SETTINGS.adsterraBannerEnabled,
+    adsterraBannerCode:
+      hasV2Schema || hasSavedBanner
+        ? typeof raw.adsterraBannerCode === 'string'
+          ? raw.adsterraBannerCode
+          : DEFAULT_PUBLIC_SETTINGS.adsterraBannerCode
+        : DEFAULT_PUBLIC_SETTINGS.adsterraBannerCode,
+    adsterraNativeEnabled:
+      hasV2Schema || hasSavedNative
+        ? Boolean(raw.adsterraNativeEnabled)
+        : DEFAULT_PUBLIC_SETTINGS.adsterraNativeEnabled,
+    adsterraNativeCode:
+      hasV2Schema || hasSavedNative
+        ? typeof raw.adsterraNativeCode === 'string'
+          ? raw.adsterraNativeCode
+          : DEFAULT_PUBLIC_SETTINGS.adsterraNativeCode
+        : DEFAULT_PUBLIC_SETTINGS.adsterraNativeCode,
+    socialBarEnabled:
+      typeof raw.socialBarEnabled === 'boolean'
+        ? raw.socialBarEnabled
+        : DEFAULT_PUBLIC_SETTINGS.socialBarEnabled,
+    socialBarCode:
+      typeof raw.socialBarCode === 'string'
+        ? raw.socialBarCode
+        : DEFAULT_PUBLIC_SETTINGS.socialBarCode,
+    popunderEnabled:
+      typeof raw.popunderEnabled === 'boolean'
+        ? raw.popunderEnabled
+        : DEFAULT_PUBLIC_SETTINGS.popunderEnabled,
+    popunderCode:
+      typeof raw.popunderCode === 'string'
+        ? raw.popunderCode
+        : DEFAULT_PUBLIC_SETTINGS.popunderCode,
+    smartlinkEnabled:
+      typeof raw.smartlinkEnabled === 'boolean'
+        ? raw.smartlinkEnabled
+        : DEFAULT_PUBLIC_SETTINGS.smartlinkEnabled,
+    smartlinkUrl:
+      typeof raw.smartlinkUrl === 'string'
+        ? raw.smartlinkUrl
+        : DEFAULT_PUBLIC_SETTINGS.smartlinkUrl,
+    topAdSpacerPx,
+    cardsTopOffsetPx,
+    requiredAdViews,
+    minWatchSeconds,
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy,
+  };
+}
+
 export function readCachedPublicSettings(): PublicSettingsDoc {
   const cached = readJsonCache<Partial<PublicSettingsDoc>>(CACHE_PUBLIC_SETTINGS_KEY);
   if (!cached) return DEFAULT_PUBLIC_SETTINGS;
-  return {
-    siteName: typeof cached.siteName === 'string' && cached.siteName.trim() ? cached.siteName : 'AquaKey',
-    subtitle: typeof cached.subtitle === 'string' ? cached.subtitle : '',
-    adsterraBannerEnabled: Boolean(cached.adsterraBannerEnabled),
-    adsterraBannerCode: typeof cached.adsterraBannerCode === 'string' ? cached.adsterraBannerCode : '',
-    adsterraNativeEnabled: Boolean(cached.adsterraNativeEnabled),
-    adsterraNativeCode: typeof cached.adsterraNativeCode === 'string' ? cached.adsterraNativeCode : '',
-  };
+  return normalizePublicSettings(cached);
 }
 
 export function readCachedPublishedPlans(): PlanDoc[] | null {
@@ -92,6 +198,8 @@ function stripTimestampsForCache(plans: PlanDoc[]): PlanDoc[] {
     dailyTotalLimit: p.dailyTotalLimit,
     dailyUserLimit: p.dailyUserLimit,
     vplinkUrl: p.vplinkUrl,
+    useVplink: p.useVplink,
+    normalAdsEnabled: p.normalAdsEnabled,
     minReturnSeconds: p.minReturnSeconds,
   }));
 }
@@ -113,16 +221,7 @@ export function subscribePublicSettings(
     (snap) => {
       if (snap.exists()) {
         const d = snap.data() as Partial<PublicSettingsDoc>;
-        const next: PublicSettingsDoc = {
-          siteName: typeof d.siteName === 'string' && d.siteName.trim() ? d.siteName : 'AquaKey',
-          subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
-          adsterraBannerEnabled: Boolean(d.adsterraBannerEnabled),
-          adsterraBannerCode: typeof d.adsterraBannerCode === 'string' ? d.adsterraBannerCode : '',
-          adsterraNativeEnabled: Boolean(d.adsterraNativeEnabled),
-          adsterraNativeCode: typeof d.adsterraNativeCode === 'string' ? d.adsterraNativeCode : '',
-          updatedAt: d.updatedAt,
-          updatedBy: d.updatedBy,
-        };
+        const next = normalizePublicSettings(d);
         writeJsonCache(CACHE_PUBLIC_SETTINGS_KEY, {
           siteName: next.siteName,
           subtitle: next.subtitle,
@@ -130,6 +229,16 @@ export function subscribePublicSettings(
           adsterraBannerCode: next.adsterraBannerCode,
           adsterraNativeEnabled: next.adsterraNativeEnabled,
           adsterraNativeCode: next.adsterraNativeCode,
+          socialBarEnabled: next.socialBarEnabled,
+          socialBarCode: next.socialBarCode,
+          popunderEnabled: next.popunderEnabled,
+          popunderCode: next.popunderCode,
+          smartlinkEnabled: next.smartlinkEnabled,
+          smartlinkUrl: next.smartlinkUrl,
+          topAdSpacerPx: next.topAdSpacerPx,
+          cardsTopOffsetPx: next.cardsTopOffsetPx,
+          requiredAdViews: next.requiredAdViews,
+          minWatchSeconds: next.minWatchSeconds,
         });
         onData(next);
       } else {
@@ -211,6 +320,10 @@ function mapPlanDoc(id: string, raw: Record<string, unknown>): PlanDoc {
     raw.colorVariant === 'emerald' || raw.colorVariant === 'ruby' ? raw.colorVariant : 'gold';
   const unit: DurationUnit =
     raw.durationUnit === 'minute' || raw.durationUnit === 'day' ? raw.durationUnit : 'hour';
+  const vplinkUrl = String(raw.vplinkUrl || '');
+  const useVplink = typeof raw.useVplink === 'boolean' ? raw.useVplink : Boolean(vplinkUrl.trim());
+  const normalAdsEnabled =
+    typeof raw.normalAdsEnabled === 'boolean' ? raw.normalAdsEnabled : !useVplink;
   return {
     id,
     label: String(raw.label || '২ ঘণ্টা'),
@@ -222,8 +335,10 @@ function mapPlanDoc(id: string, raw: Record<string, unknown>): PlanDoc {
     sortOrder: Number(raw.sortOrder ?? 0),
     dailyTotalLimit: Number(raw.dailyTotalLimit ?? 0),
     dailyUserLimit: Number(raw.dailyUserLimit ?? 0),
-    vplinkUrl: String(raw.vplinkUrl || ''),
-    minReturnSeconds: Number(raw.minReturnSeconds ?? 8),
+    vplinkUrl,
+    useVplink,
+    normalAdsEnabled,
+    minReturnSeconds: Math.max(20, Number(raw.minReturnSeconds ?? 22)),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : '',
@@ -281,10 +396,24 @@ export async function savePublicSettings(settings: {
   adsterraBannerCode: string;
   adsterraNativeEnabled: boolean;
   adsterraNativeCode: string;
+  socialBarEnabled: boolean;
+  socialBarCode: string;
+  popunderEnabled: boolean;
+  popunderCode: string;
+  smartlinkEnabled: boolean;
+  smartlinkUrl: string;
+  topAdSpacerPx: number;
+  cardsTopOffsetPx: number;
+  requiredAdViews: number;
+  minWatchSeconds: number;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('অ্যাডমিন লগইন প্রয়োজন।');
   const path = 'settings/public';
+  const cleanSmartlink = settings.smartlinkUrl.trim().slice(0, 500);
+  if (cleanSmartlink && !/^https?:\/\//i.test(cleanSmartlink)) {
+    throw new Error('Smartlink অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+  }
   try {
     await setDoc(doc(db, 'settings', 'public'), {
       siteName: settings.siteName.trim().slice(0, 60) || 'AquaKey',
@@ -293,6 +422,16 @@ export async function savePublicSettings(settings: {
       adsterraBannerCode: settings.adsterraBannerCode.slice(0, 8000),
       adsterraNativeEnabled: Boolean(settings.adsterraNativeEnabled),
       adsterraNativeCode: settings.adsterraNativeCode.slice(0, 8000),
+      socialBarEnabled: Boolean(settings.socialBarEnabled),
+      socialBarCode: settings.socialBarCode.slice(0, 8000),
+      popunderEnabled: Boolean(settings.popunderEnabled),
+      popunderCode: settings.popunderCode.slice(0, 8000),
+      smartlinkEnabled: Boolean(settings.smartlinkEnabled),
+      smartlinkUrl: cleanSmartlink,
+      topAdSpacerPx: Math.max(0, Math.min(320, Math.round(Number(settings.topAdSpacerPx) || 0))),
+      cardsTopOffsetPx: Math.max(0, Math.min(240, Math.round(Number(settings.cardsTopOffsetPx) || 0))),
+      requiredAdViews: Math.max(1, Math.min(20, Math.round(Number(settings.requiredAdViews) || 1))),
+      minWatchSeconds: Math.max(20, Math.min(300, Math.round(Number(settings.minWatchSeconds) || 22))),
       updatedAt: serverTimestamp(),
       updatedBy: uid,
     });
@@ -311,6 +450,8 @@ export async function createPlanInFirestore(input: {
   dailyTotalLimit: number;
   dailyUserLimit: number;
   vplinkUrl: string;
+  useVplink: boolean;
+  normalAdsEnabled: boolean;
   minReturnSeconds: number;
 }): Promise<string> {
   const uid = auth.currentUser?.uid;
@@ -330,7 +471,9 @@ export async function createPlanInFirestore(input: {
       dailyTotalLimit: Math.max(0, Math.min(100000, Math.floor(input.dailyTotalLimit))),
       dailyUserLimit: Math.max(0, Math.min(1000, Math.floor(input.dailyUserLimit))),
       vplinkUrl: input.vplinkUrl.trim().slice(0, 500),
-      minReturnSeconds: Math.max(3, Math.min(300, Math.floor(input.minReturnSeconds))),
+      useVplink: Boolean(input.useVplink),
+      normalAdsEnabled: Boolean(input.normalAdsEnabled),
+      minReturnSeconds: Math.max(20, Math.min(300, Math.floor(input.minReturnSeconds))),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       updatedBy: uid,
@@ -353,6 +496,8 @@ export async function updatePlanInFirestore(
     dailyTotalLimit: number;
     dailyUserLimit: number;
     vplinkUrl: string;
+    useVplink: boolean;
+    normalAdsEnabled: boolean;
     minReturnSeconds: number;
   }>,
   existing: PlanDoc
@@ -387,10 +532,15 @@ export async function updatePlanInFirestore(
           ? Math.max(0, Math.min(1000, Math.floor(patch.dailyUserLimit)))
           : existing.dailyUserLimit,
       vplinkUrl: (patch.vplinkUrl ?? existing.vplinkUrl).trim().slice(0, 500),
+      useVplink: patch.useVplink !== undefined ? Boolean(patch.useVplink) : existing.useVplink,
+      normalAdsEnabled:
+        patch.normalAdsEnabled !== undefined
+          ? Boolean(patch.normalAdsEnabled)
+          : existing.normalAdsEnabled,
       minReturnSeconds:
         patch.minReturnSeconds !== undefined
-          ? Math.max(3, Math.min(300, Math.floor(patch.minReturnSeconds)))
-          : existing.minReturnSeconds,
+          ? Math.max(20, Math.min(300, Math.floor(patch.minReturnSeconds)))
+          : Math.max(20, existing.minReturnSeconds),
       updatedAt: serverTimestamp(),
       updatedBy: uid,
     });
@@ -500,7 +650,9 @@ export async function seedInitialPlansByAdmin(): Promise<void> {
         dailyTotalLimit: 0,
         dailyUserLimit: 5,
         vplinkUrl: '',
-        minReturnSeconds: 8,
+        useVplink: false,
+        normalAdsEnabled: true,
+        minReturnSeconds: 22,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         updatedBy: uid,

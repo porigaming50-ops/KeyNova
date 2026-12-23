@@ -8,6 +8,16 @@ export interface PublicSettingsDoc {
   adsterraBannerCode: string;
   adsterraNativeEnabled: boolean;
   adsterraNativeCode: string;
+  socialBarEnabled: boolean;
+  socialBarCode: string;
+  popunderEnabled: boolean;
+  popunderCode: string;
+  smartlinkEnabled: boolean;
+  smartlinkUrl: string;
+  topAdSpacerPx: number;
+  cardsTopOffsetPx: number;
+  requiredAdViews: number;
+  minWatchSeconds: number;
   updatedAt?: unknown;
   updatedBy?: string;
 }
@@ -24,6 +34,8 @@ export interface PlanDoc {
   dailyTotalLimit: number;
   dailyUserLimit: number;
   vplinkUrl: string;
+  useVplink: boolean;
+  normalAdsEnabled: boolean;
   minReturnSeconds: number;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -58,6 +70,9 @@ export interface ServerSessionStartResponse {
   durationSeconds: number;
   redirectUrl: string | null;
   requiredSeconds: number;
+  requiredAdViews?: number;
+  smartlinkUrl?: string;
+  normalAdsEnabled?: boolean;
   provider: string;
   providerLabel: string;
   unitId: string;
