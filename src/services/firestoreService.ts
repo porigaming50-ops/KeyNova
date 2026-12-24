@@ -67,9 +67,15 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettingsDoc = {
   videoButtons: [],
 };
 
+export const DEFAULT_PLAN_VPLINKS: Record<string, string> = {
+  plan_2h: 'https://vplink.in/UO1F',
+  plan_5h: 'https://vplink.in/6jYh',
+  plan_12h: 'https://vplink.in/XwrVgK',
+};
+
 const CACHE_PUBLIC_SETTINGS_KEY = 'aquakey_cache_public_settings_v4';
-const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v2';
-const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v2';
+const CACHE_PUBLISHED_PLANS_KEY = 'aquakey_cache_published_plans_v3';
+const CACHE_ALL_PLANS_KEY = 'aquakey_cache_all_plans_v3';
 
 function sanitizeVideoButtons(raw: unknown): VideoButtonItem[] {
   if (!Array.isArray(raw)) return [];
@@ -354,10 +360,18 @@ function mapPlanDoc(id: string, raw: Record<string, unknown>): PlanDoc {
     raw.colorVariant === 'emerald' || raw.colorVariant === 'ruby' ? raw.colorVariant : 'gold';
   const unit: DurationUnit =
     raw.durationUnit === 'minute' || raw.durationUnit === 'day' ? raw.durationUnit : 'hour';
-  const vplinkUrl = String(raw.vplinkUrl || '');
-  const useVplink = typeof raw.useVplink === 'boolean' ? raw.useVplink : Boolean(vplinkUrl.trim());
-  const normalAdsEnabled =
-    typeof raw.normalAdsEnabled === 'boolean' ? raw.normalAdsEnabled : !useVplink;
+  const rawVplinkUrl = String(raw.vplinkUrl || '').trim();
+  const defaultVplinkUrl = DEFAULT_PLAN_VPLINKS[id] || '';
+  const shouldApplyDefaultVplink =
+    !rawVplinkUrl && defaultVplinkUrl.length > 0 && raw.useVplink !== false;
+  const vplinkUrl = rawVplinkUrl || (shouldApplyDefaultVplink ? defaultVplinkUrl : '');
+  const useVplink =
+    typeof raw.useVplink === 'boolean' ? raw.useVplink : Boolean(vplinkUrl.trim());
+  const normalAdsEnabled = shouldApplyDefaultVplink
+    ? false
+    : typeof raw.normalAdsEnabled === 'boolean'
+      ? raw.normalAdsEnabled
+      : !useVplink;
   return {
     id,
     label: String(raw.label || '২ ঘণ্টা'),
@@ -698,9 +712,9 @@ export async function seedInitialPlansByAdmin(): Promise<void> {
         isPublished: true,
         dailyTotalLimit: 0,
         dailyUserLimit: 5,
-        vplinkUrl: '',
-        useVplink: false,
-        normalAdsEnabled: true,
+        vplinkUrl: DEFAULT_PLAN_VPLINKS[p.id] || '',
+        useVplink: Boolean(DEFAULT_PLAN_VPLINKS[p.id]),
+        normalAdsEnabled: !DEFAULT_PLAN_VPLINKS[p.id],
         minReturnSeconds: 22,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

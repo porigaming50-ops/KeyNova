@@ -553,7 +553,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         autoSyncCooldownByPlan.set(planId, nowTry);
         const authoritativePlan = await fetchPublishedPlanFromFirestore(planId);
         if (authoritativePlan) {
-          const syncRes = await callWorkerAdmin('/admin/button', {
+          let syncRes = await callWorkerAdmin('/admin/button', {
             id: authoritativePlan.id,
             seconds: authoritativePlan.durationSeconds,
             dailyTotal: authoritativePlan.dailyTotalLimit,
@@ -562,8 +562,38 @@ export async function handleApiRequest(req: Request): Promise<Response> {
           });
           if (syncRes.ok) {
             workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
-          } else {
+          }
+
+          // Fallback: if Worker rejects or ignores dailyTotal: 0 (treats 0 as missing/disabled),
+          // retry registering with a high numeric cap (100000) to match "unlimited" intent.
+          if (
+            authoritativePlan.dailyTotalLimit === 0 &&
+            (!syncRes.ok || (!workerRes.ok && isWorkerNoButtonError(workerRes.rawError)))
+          ) {
+            const fallbackSync = await callWorkerAdmin('/admin/button', {
+              id: authoritativePlan.id,
+              seconds: authoritativePlan.durationSeconds,
+              dailyTotal: 100000,
+              dailyDevice: Math.max(1, authoritativePlan.dailyUserLimit || 5),
+              active: true,
+            });
+            if (fallbackSync.ok) {
+              syncRes = fallbackSync;
+              workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
+            } else {
+              syncRes = fallbackSync;
+            }
+          }
+
+          if (!syncRes.ok) {
             console.warn('Auto-sync /admin/button failed for plan:', planId, syncRes.rawError);
+            return jsonResponse(
+              {
+                error: `Worker-এ বাটন অটো-সিঙ্ক ব্যর্থ হয়েছে: ${syncRes.error}`,
+                code: 'WORKER_SYNC_FAILED',
+              },
+              syncRes.status
+            );
           }
         }
       }
@@ -917,13 +947,23 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       if (!id) {
         return jsonResponse({ ok: false, error: 'বাটন আইডি প্রয়োজন।' }, 400);
       }
-      const result = await callWorkerAdmin('/admin/button', {
+      let result = await callWorkerAdmin('/admin/button', {
         id,
         seconds,
         dailyTotal,
         dailyDevice,
         active,
       });
+      if (!result.ok && dailyTotal === 0) {
+        const retry = await callWorkerAdmin('/admin/button', {
+          id,
+          seconds,
+          dailyTotal: 100000,
+          dailyDevice: Math.max(1, dailyDevice || 5),
+          active,
+        });
+        if (retry.ok) result = retry;
+      }
       if (!result.ok) {
         return jsonResponse({ ok: false, error: result.error, rawError: result.rawError }, result.status);
       }
@@ -943,17 +983,32 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         const item = raw as Record<string, unknown>;
         const id = sanitizeId(item?.id);
         if (!id) continue;
-        const r = await callWorkerAdmin('/admin/button', {
+        const seconds = Math.max(60, Math.floor(Number(item?.seconds) || 7200));
+        const dailyTotal = Math.max(0, Math.floor(Number(item?.dailyTotal) || 0));
+        const dailyDevice = Math.max(0, Math.floor(Number(item?.dailyDevice) || 0));
+        const active = Boolean(item?.active);
+        let r = await callWorkerAdmin('/admin/button', {
           id,
-          seconds: Math.max(60, Math.floor(Number(item?.seconds) || 7200)),
-          dailyTotal: Math.max(0, Math.floor(Number(item?.dailyTotal) || 0)),
-          dailyDevice: Math.max(0, Math.floor(Number(item?.dailyDevice) || 0)),
-          active: Boolean(item?.active),
+          seconds,
+          dailyTotal,
+          dailyDevice,
+          active,
         });
+        if (!r.ok && dailyTotal === 0) {
+          const retry = await callWorkerAdmin('/admin/button', {
+            id,
+            seconds,
+            dailyTotal: 100000,
+            dailyDevice: Math.max(1, dailyDevice || 5),
+            active,
+          });
+          if (retry.ok) r = retry;
+        }
         if (r.ok) synced += 1;
         else {
           failed += 1;
-          errors.push(`${id}: ${r.error}`);
+          const extra = r.rawError ? ` [${r.rawError.slice(0, 60)}]` : '';
+          errors.push(`${id}: ${r.error}${extra}`);
         }
       }
       return jsonResponse(
