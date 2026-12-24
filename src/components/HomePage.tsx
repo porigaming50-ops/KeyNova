@@ -33,11 +33,43 @@ interface HomePageProps {
 }
 
 const VPLINK_SESSION_KEY = 'aquakey_vplink_pending_session';
+const VPLINK_PLAN_SESSION_PREFIX = 'aquakey_vplink_pending_plan_';
 const DEVICE_ID_STORAGE_KEY = 'aquakey_device_id';
 const DEVICE_KEYS_PREFIX = 'aquakey_my_keys_v1_';
 const TELEGRAM_BOT_FALLBACK_URL = 'https://t.me/OfficialSupportBD';
 const SECRET_TAP_COUNT = 5;
 const SECRET_TAP_WINDOW_MS = 3000;
+
+function clearPendingVplinkSessions(): void {
+  const stores: Storage[] = [];
+  try {
+    stores.push(window.sessionStorage);
+  } catch {
+    // ignore
+  }
+  try {
+    stores.push(window.localStorage);
+  } catch {
+    // ignore
+  }
+  for (const store of stores) {
+    try {
+      store.removeItem(VPLINK_SESSION_KEY);
+      const toRemove: string[] = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (k && k.startsWith(VPLINK_PLAN_SESSION_PREFIX)) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) {
+        store.removeItem(k);
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
 
 function readInitialDeviceId(): string {
   try {
@@ -320,16 +352,22 @@ export function HomePage({
 
     const params = new URLSearchParams(window.location.search);
     const planId = params.get('plan') || '';
+    const urlDeviceId = (params.get('device') || '').trim().slice(0, 128);
+    const activeReturnDevice = (urlDeviceId || readInitialDeviceId() || '').trim();
 
     let pending: {
       session?: string;
       sessionId: string;
       nonce: string;
+      deviceId?: string;
       planId: string;
       expiresAtMs?: number;
     } | null = null;
     try {
+      const perPlanKey = planId ? `${VPLINK_PLAN_SESSION_PREFIX}${planId}` : '';
       const raw =
+        (perPlanKey && window.sessionStorage.getItem(perPlanKey)) ||
+        (perPlanKey && window.localStorage.getItem(perPlanKey)) ||
         window.sessionStorage.getItem(VPLINK_SESSION_KEY) ||
         window.localStorage.getItem(VPLINK_SESSION_KEY);
       if (raw) {
@@ -337,15 +375,16 @@ export function HomePage({
           session?: string;
           sessionId: string;
           nonce: string;
+          deviceId?: string;
           planId: string;
           expiresAtMs?: number;
         };
       }
-      // Immediately clear one-time token so refreshing cannot replay it
-      window.sessionStorage.removeItem(VPLINK_SESSION_KEY);
-      window.localStorage.removeItem(VPLINK_SESSION_KEY);
     } catch {
       pending = null;
+    } finally {
+      // Immediately clear all one-time pending sessions so refreshing or clicking another button cannot replay them
+      clearPendingVplinkSessions();
     }
 
     if (
@@ -376,6 +415,7 @@ export function HomePage({
               sessionId: pending.sessionId,
               nonce: pending.nonce,
               planId,
+              deviceId: activeReturnDevice,
               session: pending.session || '',
             }),
           },
@@ -439,6 +479,10 @@ export function HomePage({
 
   const handlePlanClick = async (plan: PlanDoc) => {
     setNotice(null);
+    // Always clear any previous button session before creating a fresh session on this click
+    clearPendingVplinkSessions();
+    setRewardedSession(null);
+
     const activeDeviceId = (deviceId || readInitialDeviceId()).trim();
     if (!activeDeviceId) {
       // No device ID -> immediately open Telegram link; create zero session or key
@@ -499,9 +543,14 @@ export function HomePage({
             session: data.workerSession,
             sessionId: data.sessionId,
             nonce: data.nonce,
+            deviceId: data.deviceId || activeDeviceId,
             planId: data.planId,
             expiresAtMs: Date.now() + 30 * 60 * 1000,
           });
+          const perPlanKey = `${VPLINK_PLAN_SESSION_PREFIX}${data.planId}`;
+          clearPendingVplinkSessions();
+          window.sessionStorage.setItem(perPlanKey, payloadStr);
+          window.localStorage.setItem(perPlanKey, payloadStr);
           window.sessionStorage.setItem(VPLINK_SESSION_KEY, payloadStr);
           window.localStorage.setItem(VPLINK_SESSION_KEY, payloadStr);
         } catch {
@@ -514,6 +563,7 @@ export function HomePage({
       // Normal ad / Smartlink verification modal
       setRewardedSession({
         ...data,
+        deviceId: data.deviceId || activeDeviceId,
         smartlinkUrl: effectiveSmartlink,
         requiredAdViews: normalAdsForCard ? Math.max(1, settings.requiredAdViews || 1) : 1,
         normalAdsEnabled: normalAdsForCard,
@@ -789,6 +839,7 @@ export function HomePage({
       {rewardedSession && (
         <RewardedAdModal
           session={rewardedSession}
+          deviceId={(deviceId || readInitialDeviceId()).trim()}
           bannerEnabled={
             rewardedSession.normalAdsEnabled !== false && hasBanner300x250
           }

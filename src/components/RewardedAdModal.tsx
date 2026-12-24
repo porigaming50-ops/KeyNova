@@ -8,6 +8,7 @@ import { AdsterraSlot } from './AdsterraSlot.tsx';
 
 interface RewardedAdModalProps {
   session: ServerSessionStartResponse;
+  deviceId: string;
   bannerEnabled?: boolean;
   bannerCode?: string;
   onClose: () => void;
@@ -29,6 +30,7 @@ function getSafeSmartlink(raw?: string): string {
 
 export function RewardedAdModal({
   session,
+  deviceId,
   bannerEnabled = false,
   bannerCode = '',
   onClose,
@@ -70,6 +72,8 @@ export function RewardedAdModal({
           body: JSON.stringify({
             sessionId: session.sessionId,
             nonce: session.nonce,
+            planId: session.planId,
+            deviceId: deviceId || session.deviceId,
             session: session.workerSession,
           }),
         },
@@ -97,7 +101,7 @@ export function RewardedAdModal({
           : 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। আবার চেষ্টা করুন।'
       );
     }
-  }, [onKeyIssued, session.nonce, session.sessionId, session.workerSession]);
+  }, [deviceId, onKeyIssued, session.deviceId, session.nonce, session.planId, session.sessionId, session.workerSession]);
 
   const verifyCompletion = useCallback(
     async (fromPoll = false) => {
@@ -111,6 +115,8 @@ export function RewardedAdModal({
             body: JSON.stringify({
               sessionId: session.sessionId,
               nonce: session.nonce,
+              planId: session.planId,
+              deviceId: deviceId || session.deviceId,
             }),
           },
           12000
@@ -142,7 +148,7 @@ export function RewardedAdModal({
         }
       }
     },
-    [claimKey, clearTimers, session.nonce, session.sessionId]
+    [claimKey, clearTimers, deviceId, session.deviceId, session.nonce, session.planId, session.sessionId]
   );
 
   useEffect(() => {

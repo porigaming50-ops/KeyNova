@@ -16,6 +16,7 @@ import {
 interface SignedSessionPayload {
   sessionId: string;
   workerSession: string;
+  deviceId: string;
   planId: string;
   planLabel: string;
   durationSeconds: number;
@@ -23,7 +24,6 @@ interface SignedSessionPayload {
   requiredSec: number;
   startedAtMs: number;
   expiresAtMs: number;
-  ipHash: string;
 }
 
 interface AdConfigResponse {
@@ -357,7 +357,7 @@ function verifySessionToken(token: string): SignedSessionPayload | null {
   if (!timingSafeEqualStrings(sig, expectedSig)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SignedSessionPayload;
-    if (!parsed.sessionId || !parsed.workerSession || !parsed.planId) return null;
+    if (!parsed.sessionId || !parsed.workerSession || !parsed.planId || !parsed.deviceId) return null;
     return parsed;
   } catch {
     return null;
@@ -486,7 +486,6 @@ export async function handleApiRequest(req: Request): Promise<Response> {
   // 2. Start single-use session via Cloudflare Worker POST /start
   if (pathname === '/api/sessions/start' && method === 'POST') {
     const body = await readJsonBody(req);
-    const ipHash = getClientIpHash(req);
     const ads = getAdConfig();
     const workerStatus = getWorkerConfigStatus();
 
@@ -621,6 +620,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
     const signedNonce = signSessionToken({
       sessionId,
       workerSession,
+      deviceId,
       planId,
       planLabel,
       durationSeconds,
@@ -628,7 +628,6 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       requiredSec,
       startedAtMs: nowMs,
       expiresAtMs,
-      ipHash,
     });
 
     return jsonResponse(
@@ -637,6 +636,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         sessionId,
         workerSession,
         nonce: signedNonce,
+        deviceId,
         planId,
         planLabel,
         durationSeconds,
@@ -660,10 +660,10 @@ export async function handleApiRequest(req: Request): Promise<Response> {
   // 3. Verify VPLink return & claim real key from Worker POST /claim { session }
   if (pathname === '/api/sessions/verify-return' && method === 'POST') {
     const body = await readJsonBody(req);
-    const ipHash = getClientIpHash(req);
     const sessionId = sanitizeId(body.sessionId, 120);
     const nonce = sanitizeString(body.nonce, 2000);
     const planId = sanitizeId(body.planId, 80);
+    const deviceId = sanitizeString(body.deviceId, 128);
     const providedWorkerSession = sanitizeString(body.session, 500);
 
     if (!sessionId || !nonce || !planId) {
@@ -686,11 +686,17 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         403
       );
     }
-    if (verified.ipHash !== ipHash) {
-      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।' }, 403);
+    if (!deviceId || !timingSafeEqualStrings(verified.deviceId, deviceId)) {
+      return jsonResponse(
+        { error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।', code: 'DEVICE_MISMATCH' },
+        403
+      );
     }
     if (verified.planId !== planId) {
-      return jsonResponse({ error: 'গন্তব্য লিংকটি নির্বাচিত বাটনের সাথে মেলে না।' }, 403);
+      return jsonResponse(
+        { error: 'গন্তব্য লিংকটি নির্বাচিত বাটনের সাথে মেলে না।', code: 'PLAN_MISMATCH' },
+        403
+      );
     }
     if (Date.now() > verified.expiresAtMs) {
       return jsonResponse(
@@ -755,7 +761,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         method: 'vplink',
         sessionId: verified.sessionId,
         claimProof,
-        clientFingerprint: ipHash,
+        clientFingerprint: hashIp(`dev:${verified.deviceId}`),
         dayKey,
         serverNow: nowIso,
       },
@@ -766,17 +772,24 @@ export async function handleApiRequest(req: Request): Promise<Response> {
   // 4. Verify Rewarded Ad elapsed completion
   if (pathname === '/api/ads/verify-completion' && method === 'POST') {
     const body = await readJsonBody(req);
-    const ipHash = getClientIpHash(req);
     const ads = getAdConfig();
     const sessionId = sanitizeId(body.sessionId, 120);
     const nonce = sanitizeString(body.nonce, 2000);
+    const planId = sanitizeId(body.planId, 80);
+    const deviceId = sanitizeString(body.deviceId, 128);
 
     if (!sessionId || !nonce) {
       return jsonResponse({ error: 'অবৈধ বিজ্ঞাপন সেশন তথ্য।' }, 400);
     }
     const verified = verifySessionToken(nonce);
-    if (!verified || verified.sessionId !== sessionId || verified.ipHash !== ipHash) {
-      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।' }, 403);
+    if (!verified || verified.sessionId !== sessionId) {
+      return jsonResponse({ error: 'কোনো বৈধ সেশন পাওয়া যায়নি। আবার চেষ্টা করুন।', code: 'SESSION_NOT_FOUND' }, 403);
+    }
+    if (!deviceId || !timingSafeEqualStrings(verified.deviceId, deviceId)) {
+      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।', code: 'DEVICE_MISMATCH' }, 403);
+    }
+    if (planId && verified.planId !== planId) {
+      return jsonResponse({ error: 'সেশনটি নির্বাচিত বাটনের সাথে মেলে না।', code: 'PLAN_MISMATCH' }, 403);
     }
     if (Date.now() > verified.expiresAtMs) {
       return jsonResponse({ error: '৩০ মিনিটের বেশি সময় পার হওয়ায় সেশনের মেয়াদ শেষ হয়েছে।' }, 410);
@@ -813,17 +826,24 @@ export async function handleApiRequest(req: Request): Promise<Response> {
   // 5. Claim key after Rewarded Ad completion
   if (pathname === '/api/keys/claim' && method === 'POST') {
     const body = await readJsonBody(req);
-    const ipHash = getClientIpHash(req);
     const sessionId = sanitizeId(body.sessionId, 120);
     const nonce = sanitizeString(body.nonce, 2000);
+    const planId = sanitizeId(body.planId, 80);
+    const deviceId = sanitizeString(body.deviceId, 128);
     const providedWorkerSession = sanitizeString(body.session, 500);
 
     if (!sessionId || !nonce) {
       return jsonResponse({ error: 'সেশন তথ্য অনুপস্থিত।' }, 400);
     }
     const verified = verifySessionToken(nonce);
-    if (!verified || verified.sessionId !== sessionId || verified.ipHash !== ipHash) {
-      return jsonResponse({ error: 'অবৈধ সেশন যাচাই।' }, 403);
+    if (!verified || verified.sessionId !== sessionId) {
+      return jsonResponse({ error: 'অবৈধ সেশন যাচাই।', code: 'SESSION_NOT_FOUND' }, 403);
+    }
+    if (!deviceId || !timingSafeEqualStrings(verified.deviceId, deviceId)) {
+      return jsonResponse({ error: 'এই সেশনটি আপনার ডিভাইসের সাথে মেলে না।', code: 'DEVICE_MISMATCH' }, 403);
+    }
+    if (planId && verified.planId !== planId) {
+      return jsonResponse({ error: 'সেশনটি নির্বাচিত বাটনের সাথে মেলে না।', code: 'PLAN_MISMATCH' }, 403);
     }
     if (Date.now() > verified.expiresAtMs) {
       return jsonResponse({ error: '৩০ মিনিটের বেশি সময় পার হওয়ায় সেশনের মেয়াদ শেষ হয়েছে।' }, 410);
@@ -879,7 +899,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         method: 'rewarded_ad',
         sessionId: verified.sessionId,
         claimProof,
-        clientFingerprint: ipHash,
+        clientFingerprint: hashIp(`dev:${verified.deviceId}`),
         dayKey,
         serverNow: nowIso,
       },

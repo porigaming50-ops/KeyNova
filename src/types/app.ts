@@ -75,6 +75,7 @@ export interface ServerSessionStartResponse {
   sessionId: string;
   workerSession: string;
   nonce: string;
+  deviceId: string;
   planId: string;
   planLabel: string;
   durationSeconds: number;
