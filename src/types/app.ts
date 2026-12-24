@@ -106,6 +106,8 @@ export interface ServerClaimedKeyResponse {
   claimProof: string;
   clientFingerprint: string;
   dayKey: string;
+  serverNow?: string;
+  clientExpiresAtMs?: number;
 }
 
 export interface WorkerStatusResponse {

@@ -72,6 +72,17 @@ function getDeviceKeysStorageKey(devId: string): string {
   return `${DEVICE_KEYS_PREFIX}${safe}_${(h >>> 0).toString(16)}`;
 }
 
+function getEffectiveExpiresAtMs(item: Partial<ServerClaimedKeyResponse>): number {
+  if (typeof item.clientExpiresAtMs === 'number' && Number.isFinite(item.clientExpiresAtMs)) {
+    return item.clientExpiresAtMs;
+  }
+  if (typeof item.expiresAt === 'string') {
+    const parsed = Date.parse(item.expiresAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return NaN;
+}
+
 function loadActiveKeysForDevice(devId: string): ServerClaimedKeyResponse[] {
   const key = getDeviceKeysStorageKey(devId);
   if (!key) return [];
@@ -85,8 +96,7 @@ function loadActiveKeysForDevice(devId: string): ServerClaimedKeyResponse[] {
       if (!item || typeof item !== 'object') return false;
       const candidate = item as Partial<ServerClaimedKeyResponse>;
       if (typeof candidate.key !== 'string' || !candidate.key.trim()) return false;
-      if (typeof candidate.expiresAt !== 'string') return false;
-      const expMs = Date.parse(candidate.expiresAt);
+      const expMs = getEffectiveExpiresAtMs(candidate);
       return Number.isFinite(expMs) && expMs > now;
     });
     if (active.length !== list.length) {
@@ -100,12 +110,26 @@ function loadActiveKeysForDevice(devId: string): ServerClaimedKeyResponse[] {
 
 function saveKeyForDevice(devId: string, item: ServerClaimedKeyResponse): ServerClaimedKeyResponse[] {
   const key = getDeviceKeysStorageKey(devId);
-  if (!key) return [item];
+  const rawExp = Date.parse(item.expiresAt);
+  const serverNowMs = item.serverNow ? Date.parse(item.serverNow) : NaN;
+  const fallbackMs = Date.now() + Math.max(60, Number(item.durationSeconds) || 600) * 1000;
+  const clientExpiresAtMs = Number.isFinite(rawExp)
+    ? Number.isFinite(serverNowMs)
+      ? Date.now() + (rawExp - serverNowMs)
+      : rawExp
+    : fallbackMs;
+
+  const enriched: ServerClaimedKeyResponse = {
+    ...item,
+    clientExpiresAtMs: Math.max(Date.now() + 5000, clientExpiresAtMs),
+  };
+
+  if (!key) return [enriched];
   const existing = loadActiveKeysForDevice(devId);
-  const deduped = [item, ...existing.filter((k) => k.key !== item.key && k.id !== item.id)].slice(
-    0,
-    30
-  );
+  const deduped = [
+    enriched,
+    ...existing.filter((k) => k.key !== enriched.key && k.id !== enriched.id),
+  ].slice(0, 30);
   try {
     window.localStorage.setItem(key, JSON.stringify(deduped));
   } catch {
@@ -114,8 +138,8 @@ function saveKeyForDevice(devId: string, item: ServerClaimedKeyResponse): Server
   return deduped;
 }
 
-function formatRemainingBn(expiresAtIso: string, nowMs: number): string {
-  const diffSec = Math.max(0, Math.floor((Date.parse(expiresAtIso) - nowMs) / 1000));
+function formatRemainingBn(expiresAtMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((expiresAtMs - nowMs) / 1000));
   const days = Math.floor(diffSec / 86400);
   const hours = Math.floor((diffSec % 86400) / 3600);
   const mins = Math.floor((diffSec % 3600) / 60);
@@ -234,7 +258,7 @@ export function HomePage({
       setNowMs(current);
       setActiveKeys((prev) => {
         const stillValid = prev.filter((k) => {
-          const exp = Date.parse(k.expiresAt);
+          const exp = getEffectiveExpiresAtMs(k);
           return Number.isFinite(exp) && exp > current;
         });
         if (stillValid.length !== prev.length) {
@@ -258,9 +282,10 @@ export function HomePage({
     (data: ServerClaimedKeyResponse) => {
       const activeDev = (deviceId || readInitialDeviceId()).trim();
       const updated = saveKeyForDevice(activeDev, data);
+      const savedEntry = updated.find((k) => k.key === data.key || k.id === data.id) ?? data;
       setActiveKeys(updated);
       setNowMs(Date.now());
-      setIssuedKey(data);
+      setIssuedKey(savedEntry);
       setShowKeyPopup(true);
     },
     [deviceId]
@@ -296,19 +321,41 @@ export function HomePage({
     const params = new URLSearchParams(window.location.search);
     const planId = params.get('plan') || '';
 
-    let pending: { session?: string; sessionId: string; nonce: string; planId: string } | null = null;
+    let pending: {
+      session?: string;
+      sessionId: string;
+      nonce: string;
+      planId: string;
+      expiresAtMs?: number;
+    } | null = null;
     try {
-      const raw = window.sessionStorage.getItem(VPLINK_SESSION_KEY);
+      const raw =
+        window.sessionStorage.getItem(VPLINK_SESSION_KEY) ||
+        window.localStorage.getItem(VPLINK_SESSION_KEY);
       if (raw) {
-        pending = JSON.parse(raw) as { session?: string; sessionId: string; nonce: string; planId: string };
+        pending = JSON.parse(raw) as {
+          session?: string;
+          sessionId: string;
+          nonce: string;
+          planId: string;
+          expiresAtMs?: number;
+        };
       }
       // Immediately clear one-time token so refreshing cannot replay it
       window.sessionStorage.removeItem(VPLINK_SESSION_KEY);
+      window.localStorage.removeItem(VPLINK_SESSION_KEY);
     } catch {
       pending = null;
     }
 
-    if (!pending || !pending.sessionId || !pending.nonce || !planId || pending.planId !== planId) {
+    if (
+      !pending ||
+      !pending.sessionId ||
+      !pending.nonce ||
+      !planId ||
+      pending.planId !== planId ||
+      (typeof pending.expiresAtMs === 'number' && Date.now() > pending.expiresAtMs)
+    ) {
       setNotice({
         type: 'error',
         text: 'সরাসরি লিংক খুলে বা রিফ্রেশ করে কি পাওয়া যাবে না। অনুগ্রহ করে বাটনে ক্লিক করে শুরু করুন।',
@@ -448,15 +495,15 @@ export function HomePage({
 
       if (data.mode === 'vplink' && data.redirectUrl) {
         try {
-          window.sessionStorage.setItem(
-            VPLINK_SESSION_KEY,
-            JSON.stringify({
-              session: data.workerSession,
-              sessionId: data.sessionId,
-              nonce: data.nonce,
-              planId: data.planId,
-            })
-          );
+          const payloadStr = JSON.stringify({
+            session: data.workerSession,
+            sessionId: data.sessionId,
+            nonce: data.nonce,
+            planId: data.planId,
+            expiresAtMs: Date.now() + 30 * 60 * 1000,
+          });
+          window.sessionStorage.setItem(VPLINK_SESSION_KEY, payloadStr);
+          window.localStorage.setItem(VPLINK_SESSION_KEY, payloadStr);
         } catch {
           // ignore
         }
@@ -676,7 +723,7 @@ export function HomePage({
                       <span className="text-xs font-bold text-amber-300">{item.planLabel}</span>
                       <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300 tabular-nums">
                         <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>বাকি: {formatRemainingBn(item.expiresAt, nowMs)}</span>
+                        <span>বাকি: {formatRemainingBn(getEffectiveExpiresAtMs(item), nowMs)}</span>
                       </span>
                     </div>
 

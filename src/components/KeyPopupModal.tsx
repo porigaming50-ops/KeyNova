@@ -9,20 +9,25 @@ interface KeyPopupModalProps {
 }
 
 export function KeyPopupModal({ keyData, onClose }: KeyPopupModalProps) {
+  const effectiveExpiryMs =
+    typeof keyData.clientExpiresAtMs === 'number' && Number.isFinite(keyData.clientExpiresAtMs)
+      ? keyData.clientExpiresAtMs
+      : new Date(keyData.expiresAt).getTime();
+
   const [copied, setCopied] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(() =>
-    Math.max(0, Math.floor((new Date(keyData.expiresAt).getTime() - Date.now()) / 1000))
+    Math.max(0, Math.floor((effectiveExpiryMs - Date.now()) / 1000))
   );
 
   useEffect(() => {
     const update = () => {
-      const diff = Math.floor((new Date(keyData.expiresAt).getTime() - Date.now()) / 1000);
+      const diff = Math.floor((effectiveExpiryMs - Date.now()) / 1000);
       setRemainingSeconds(Math.max(0, diff));
     };
     update();
     const id = window.setInterval(update, 1000);
     return () => window.clearInterval(id);
-  }, [keyData.expiresAt]);
+  }, [effectiveExpiryMs]);
 
   const isExpired = remainingSeconds <= 0;
 
@@ -112,6 +117,11 @@ export function KeyPopupModal({ keyData, onClose }: KeyPopupModalProps) {
           <span className="mt-1 text-[11px] text-zinc-500">
             শেষ হবে: {formatDateTimeBn(keyData.expiresAt)}
           </span>
+          {!isExpired && (
+            <span className="mt-1.5 text-[11px] text-emerald-300/90">
+              মেয়াদ শেষ না হওয়া পর্যন্ত এটি হোম পেজে সংরক্ষিত থাকবে (রিফ্রেশ করলেও মুছবে না)।
+            </span>
+          )}
         </div>
       </div>
     </div>

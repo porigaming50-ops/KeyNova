@@ -86,6 +86,100 @@ function getFirebaseProjectId(): string {
   return '';
 }
 
+function getFirestoreDatabaseId(): string {
+  const candidates = [
+    (process.env.FIREBASE_DATABASE_ID || '').trim(),
+    (process.env.VITE_FIREBASE_DATABASE_ID || '').trim(),
+    (firebaseAppletConfig.firestoreDatabaseId || '').trim(),
+  ];
+  for (const c of candidates) {
+    if (c && !isPlaceholder(c) && /^[a-zA-Z0-9_-]{4,80}$/.test(c)) {
+      return c;
+    }
+  }
+  return '(default)';
+}
+
+interface AuthoritativeFirestorePlan {
+  id: string;
+  durationSeconds: number;
+  dailyTotalLimit: number;
+  dailyUserLimit: number;
+  isPublished: boolean;
+}
+
+function readFirestoreInt(field: Record<string, unknown> | undefined, fallback: number): number {
+  if (!field) return fallback;
+  const raw = field.integerValue ?? field.doubleValue;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.floor(n) : fallback;
+}
+
+const autoSyncCooldownByPlan = new Map<string, number>();
+const AUTO_SYNC_COOLDOWN_MS = 15_000;
+
+async function fetchPublishedPlanFromFirestore(
+  planId: string
+): Promise<AuthoritativeFirestorePlan | null> {
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(planId)) return null;
+  const projectId = getFirebaseProjectId();
+  const databaseId = getFirestoreDatabaseId();
+  if (!projectId || !databaseId) return null;
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents/plans/${encodeURIComponent(planId)}`;
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+    const fields = doc.fields;
+    if (!fields) return null;
+    const isPublished = fields.isPublished?.booleanValue === true;
+    if (!isPublished) return null;
+    const durationSeconds = Math.max(
+      60,
+      Math.min(864_000_000, readFirestoreInt(fields.durationSeconds, 0))
+    );
+    if (!durationSeconds) return null;
+    const dailyTotalLimit = Math.max(
+      0,
+      Math.min(100_000, readFirestoreInt(fields.dailyTotalLimit, 0))
+    );
+    const dailyUserLimit = Math.max(
+      0,
+      Math.min(1_000, readFirestoreInt(fields.dailyUserLimit, 5))
+    );
+    return {
+      id: planId,
+      durationSeconds,
+      dailyTotalLimit,
+      dailyUserLimit,
+      isPublished: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isWorkerNoButtonError(rawError?: string): boolean {
+  if (!rawError) return false;
+  const text = rawError.toLowerCase().replace(/[_-]+/g, ' ');
+  return (
+    text.includes('no button') ||
+    text.includes('button not found') ||
+    text.includes('unknown button') ||
+    text.includes('no such button') ||
+    text.includes('invalid button') ||
+    text.includes('bad button')
+  );
+}
+
 const GOOGLE_FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -444,7 +538,37 @@ export async function handleApiRequest(req: Request): Promise<Response> {
       }
     }
 
-    const workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
+    let workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
+
+    // Self-heal missing Worker button using the authoritative published Firestore plan.
+    // Never trusts duration/limits from the client request body.
+    if (
+      !workerRes.ok &&
+      isWorkerNoButtonError(workerRes.rawError) &&
+      workerStatus.adminReady
+    ) {
+      const lastAttempt = autoSyncCooldownByPlan.get(planId) ?? 0;
+      const nowTry = Date.now();
+      if (nowTry - lastAttempt >= AUTO_SYNC_COOLDOWN_MS) {
+        autoSyncCooldownByPlan.set(planId, nowTry);
+        const authoritativePlan = await fetchPublishedPlanFromFirestore(planId);
+        if (authoritativePlan) {
+          const syncRes = await callWorkerAdmin('/admin/button', {
+            id: authoritativePlan.id,
+            seconds: authoritativePlan.durationSeconds,
+            dailyTotal: authoritativePlan.dailyTotalLimit,
+            dailyDevice: authoritativePlan.dailyUserLimit,
+            active: true,
+          });
+          if (syncRes.ok) {
+            workerRes = await callWorkerPublic('/start', { buttonId: planId, deviceId });
+          } else {
+            console.warn('Auto-sync /admin/button failed for plan:', planId, syncRes.rawError);
+          }
+        }
+      }
+    }
+
     if (!workerRes.ok) {
       return jsonResponse(
         { error: workerRes.error, code: workerRes.code },
@@ -603,6 +727,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         claimProof,
         clientFingerprint: ipHash,
         dayKey,
+        serverNow: nowIso,
       },
       201
     );
@@ -726,6 +851,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         claimProof,
         clientFingerprint: ipHash,
         dayKey,
+        serverNow: nowIso,
       },
       201
     );
@@ -799,7 +925,7 @@ export async function handleApiRequest(req: Request): Promise<Response> {
         active,
       });
       if (!result.ok) {
-        return jsonResponse({ ok: false, error: result.error }, result.status);
+        return jsonResponse({ ok: false, error: result.error, rawError: result.rawError }, result.status);
       }
       return jsonResponse({ ok: true, data: result.data });
     }

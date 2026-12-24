@@ -13,6 +13,7 @@ import {
   EyeOff,
   ChevronDown,
   Clock,
+  RefreshCw,
 } from 'lucide-react';
 import type { DurationUnit, PlanColorVariant, PlanDoc } from '../../types/app.ts';
 import {
@@ -70,6 +71,7 @@ export function AdminPlansFirestoreTab({
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [syncingPlanId, setSyncingPlanId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
 
@@ -100,13 +102,35 @@ export function AdminPlansFirestoreTab({
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      const parsed = await parseJsonSafely<{ ok?: boolean; error?: string }>(res);
+      const parsed = await parseJsonSafely<{ ok?: boolean; error?: string; rawError?: string }>(res);
       if (!parsed.ok || !parsed.data?.ok) {
-        return parsed.data?.error || parsed.error || 'Worker সিঙ্ক ব্যর্থ হয়েছে।';
+        const base = parsed.data?.error || parsed.error || 'Worker সিঙ্ক ব্যর্থ হয়েছে।';
+        const raw = parsed.data?.rawError ? ` [${parsed.data.rawError.slice(0, 60)}]` : '';
+        return `${base}${raw}`;
       }
       return null;
     } catch {
       return 'Worker সার্ভারের সাথে সংযোগ করা যায়নি।';
+    }
+  };
+
+  const handleSyncSinglePlan = async (plan: PlanDoc) => {
+    setSyncingPlanId(plan.id);
+    try {
+      const err = await syncButtonToWorker({
+        id: plan.id,
+        seconds: plan.durationSeconds,
+        dailyTotal: plan.dailyTotalLimit,
+        dailyDevice: plan.dailyUserLimit,
+        active: plan.isPublished,
+      });
+      if (err) {
+        onNotify(`"${plan.label}" Worker সিঙ্ক ব্যর্থ: ${err}`, 'error');
+      } else {
+        onNotify(`"${plan.label}" সফলভাবে Worker-এ সিঙ্ক হয়েছে।`, 'success');
+      }
+    } finally {
+      setSyncingPlanId(null);
     }
   };
 
@@ -862,6 +886,18 @@ export function AdminPlansFirestoreTab({
                     >
                       {plan.isPublished ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       <span>{plan.isPublished ? 'লুকান' : 'দেখান'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || syncingPlanId === plan.id}
+                      onClick={() => void handleSyncSinglePlan(plan)}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+                      title="এই বাটনটি Worker-এ সিঙ্ক করুন"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncingPlanId === plan.id ? 'animate-spin' : ''}`}
+                      />
+                      <span>সিঙ্ক</span>
                     </button>
                     <button
                       type="button"

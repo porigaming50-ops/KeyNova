@@ -71,6 +71,7 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
+  const [plansLoadedFromServer, setPlansLoadedFromServer] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const autoSyncedRef = useRef(false);
 
@@ -108,9 +109,15 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
   // Live Firestore subscriptions & API connection status (strictly gated on authReady && isAdmin)
   useEffect(() => {
     if (!authReady || !isAdmin) return;
-    const unsubPlans = subscribeAllPlans(setPlans, () => {
-      notify('Firestore থেকে বাটন পড়তে সমস্যা হয়েছে।', 'error');
-    });
+    const unsubPlans = subscribeAllPlans(
+      (livePlans) => {
+        setPlans(livePlans);
+        setPlansLoadedFromServer(true);
+      },
+      () => {
+        notify('Firestore থেকে বাটন পড়তে সমস্যা হয়েছে।', 'error');
+      }
+    );
     const unsubKeys = subscribeAdminKeys(setKeys, () => {
       notify('Firestore থেকে কি তালিকা পড়তে সমস্যা হয়েছে।', 'error');
     });
@@ -133,9 +140,9 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
     };
   }, [authReady, isAdmin, adminFetch, notify]);
 
-  // One-time automatic sync of existing plans to Cloudflare Worker when connected
+  // One-time automatic sync of live Firestore plans to Cloudflare Worker when connected
   useEffect(() => {
-    if (!isAdmin || !apiConnected || plans.length === 0 || autoSyncedRef.current) return;
+    if (!isAdmin || !apiConnected || !plansLoadedFromServer || plans.length === 0 || autoSyncedRef.current) return;
     autoSyncedRef.current = true;
     void (async () => {
       try {
@@ -151,15 +158,33 @@ export function AdminPage({ settings, onNavigate }: AdminPageProps) {
             })),
           }),
         });
-        const data = (await res.json()) as { ok?: boolean; synced?: number; failed?: number };
-        if (data.ok && (data.synced ?? 0) > 0) {
-          notify(`আগের ${toBengaliDigits(data.synced ?? 0)}টি বাটন Worker-এ সিঙ্ক হয়েছে।`, 'success');
+        const parsed = await parseJsonSafely<{
+          ok?: boolean;
+          synced?: number;
+          failed?: number;
+          errors?: string[];
+          error?: string;
+        }>(res);
+        if (!parsed.ok || !parsed.data) {
+          notify(
+            parsed.data?.error || parsed.error || 'Worker-এ বাটন স্বয়ংক্রিয় সিঙ্ক ব্যর্থ হয়েছে।',
+            'error'
+          );
+          return;
+        }
+        if ((parsed.data.failed ?? 0) > 0) {
+          notify(
+            `${toBengaliDigits(parsed.data.synced ?? 0)}টি সিঙ্ক হয়েছে, ${toBengaliDigits(parsed.data.failed ?? 0)}টি ব্যর্থ। ${parsed.data.errors?.[0] || ''}`,
+            'error'
+          );
+        } else if ((parsed.data.synced ?? 0) > 0) {
+          notify(`মোট ${toBengaliDigits(parsed.data.synced ?? 0)}টি বাটন Worker-এ সিঙ্ক হয়েছে।`, 'success');
         }
       } catch {
-        // silent fallback; admin can click manual sync button
+        notify('Worker-এ বাটন স্বয়ংক্রিয় সিঙ্ক করা যায়নি। "সব বাটন Worker-এ সিঙ্ক করুন" চাপুন।', 'error');
       }
     })();
-  }, [isAdmin, apiConnected, plans, adminFetch, notify]);
+  }, [isAdmin, apiConnected, plansLoadedFromServer, plans, adminFetch, notify]);
 
   const handleGoogleSignIn = async () => {
     setAuthError('');
