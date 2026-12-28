@@ -9,6 +9,19 @@ import {
 import type { PlanDoc, PublicSettingsDoc } from './types/app.ts';
 import { HomePage } from './components/HomePage.tsx';
 import { AdminPage } from './components/AdminPage.tsx';
+import { IntroVideoSplash } from './components/IntroVideoSplash.tsx';
+
+const INTRO_PLAYED_KEY = 'aquakey_intro_played';
+
+function shouldShowIntroInitially(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (getCurrentRoute() !== '/') return false;
+  try {
+    return window.sessionStorage.getItem(INTRO_PLAYED_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
 
 type AppRoute = '/' | '/admin' | '/return';
 
@@ -25,6 +38,24 @@ function AppShell() {
   const [settings, setSettings] = useState<PublicSettingsDoc>(() => readCachedPublicSettings());
   const [plans, setPlans] = useState<PlanDoc[]>(() => readCachedPublishedPlans() ?? []);
   const [plansLoading, setPlansLoading] = useState<boolean>(() => readCachedPublishedPlans() === null);
+  const [showIntro, setShowIntro] = useState<boolean>(shouldShowIntroInitially);
+  const [portalRevealing, setPortalRevealing] = useState<boolean>(false);
+
+  const handleIntroExitStart = useCallback(() => {
+    setPortalRevealing(true);
+    window.setTimeout(() => {
+      setPortalRevealing(false);
+    }, 700);
+  }, []);
+
+  const handleIntroComplete = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(INTRO_PLAYED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+    setShowIntro(false);
+  }, []);
 
   useEffect(() => {
     const onPopState = () => setRoute(getCurrentRoute());
@@ -72,14 +103,29 @@ function AppShell() {
     return <AdminPage settings={settings} onNavigate={navigate} />;
   }
 
+  const introActive = showIntro && route === '/';
+
   return (
-    <HomePage
-      settings={settings}
-      plans={plans}
-      plansLoading={plansLoading}
-      isReturnRoute={route === '/return'}
-      onNavigate={navigate}
-    />
+    <>
+      <div
+        aria-hidden={introActive || undefined}
+        className={portalRevealing ? 'animate-portal-reveal' : undefined}
+      >
+        <HomePage
+          settings={settings}
+          plans={plans}
+          plansLoading={plansLoading}
+          isReturnRoute={route === '/return'}
+          onNavigate={navigate}
+        />
+      </div>
+      {introActive && (
+        <IntroVideoSplash
+          onExitStart={handleIntroExitStart}
+          onComplete={handleIntroComplete}
+        />
+      )}
+    </>
   );
 }
 

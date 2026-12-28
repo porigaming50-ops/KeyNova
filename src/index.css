@@ -131,8 +131,172 @@
   animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes forgeSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes forgeSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes forgeScanSweep {
+  0% {
+    transform: translateY(-130%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(230%);
+    opacity: 0;
+  }
+}
+
+@keyframes forgeProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes forgeCorePulse {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes forgeShockwave {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.55);
+    opacity: 0;
+  }
+}
+
+@keyframes keyRevealBlur {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes keyVaultSheen {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.animate-forge-spin {
+  animation: forgeSpinSlow 6s linear infinite;
+}
+
+.animate-forge-spin-reverse {
+  animation: forgeSpinReverse 4.2s linear infinite;
+}
+
+.animate-forge-scan {
+  animation: forgeScanSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-forge-progress {
+  transform-origin: left center;
+  animation: forgeProgressFill 2.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-forge-core {
+  animation: forgeCorePulse 1.3s ease-in-out infinite;
+}
+
+.animate-forge-shockwave {
+  animation: forgeShockwave 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-key-reveal {
+  animation: keyRevealBlur 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-key-sheen {
+  animation: keyVaultSheen 1.1s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+}
+
+@keyframes introHoldZoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes sitePortalReveal {
+  from {
+    opacity: 0.72;
+    transform: scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-intro-hold {
+  animation: introHoldZoom 2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-portal-reveal {
+  animation: sitePortalReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-modal-in {
+  .animate-modal-in,
+  .animate-forge-spin,
+  .animate-forge-spin-reverse,
+  .animate-forge-scan,
+  .animate-forge-progress,
+  .animate-forge-core,
+  .animate-forge-shockwave,
+  .animate-key-reveal,
+  .animate-key-sheen,
+  .animate-intro-hold,
+  .animate-portal-reveal {
     animation: none !important;
   }
   .btn-3d {

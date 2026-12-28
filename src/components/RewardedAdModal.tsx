@@ -295,9 +295,48 @@ export function RewardedAdModal({
           )}
 
           {(stage === 'verifying' || stage === 'claiming') && (
-            <div className="py-6 text-center">
-              <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-400" />
-              <p className="mt-3 text-sm font-semibold text-white">
+            <div className="flex flex-col items-center py-6 text-center">
+              <div className="relative flex h-20 w-20 items-center justify-center">
+                <svg
+                  className="animate-forge-spin absolute inset-0 h-20 w-20"
+                  viewBox="0 0 80 80"
+                  fill="none"
+                >
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="35"
+                    stroke="rgba(56,189,248,0.2)"
+                    strokeWidth="2"
+                  />
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="35"
+                    stroke="#38BDF8"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeDasharray="48 72 24 76"
+                  />
+                </svg>
+                <svg
+                  className="animate-forge-spin-reverse absolute inset-1.5 h-[68px] w-[68px]"
+                  viewBox="0 0 68 68"
+                  fill="none"
+                >
+                  <circle
+                    cx="34"
+                    cy="34"
+                    r="27"
+                    stroke="#34D399"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeDasharray="22 20 30 22"
+                  />
+                </svg>
+                <CheckCircle2 className="relative h-7 w-7 text-emerald-300" aria-hidden="true" />
+              </div>
+              <p className="mt-4 text-sm font-semibold text-white">
                 {stage === 'verifying' ? 'যাচাই হচ্ছে...' : 'কি তৈরি হচ্ছে...'}
               </p>
             </div>

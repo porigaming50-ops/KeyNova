@@ -252,6 +252,7 @@ export function HomePage({
   );
   const [issuedKey, setIssuedKey] = useState<ServerClaimedKeyResponse | null>(null);
   const [showKeyPopup, setShowKeyPopup] = useState(false);
+  const [animateKeyReveal, setAnimateKeyReveal] = useState(true);
   const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [notice, setNotice] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(null);
@@ -318,6 +319,7 @@ export function HomePage({
       setActiveKeys(updated);
       setNowMs(Date.now());
       setIssuedKey(savedEntry);
+      setAnimateKeyReveal(true);
       setShowKeyPopup(true);
     },
     [deviceId]
@@ -473,6 +475,7 @@ export function HomePage({
       window.setTimeout(() => setCopiedKeyId((prev) => (prev === item.id ? null : prev)), 1800);
     } catch {
       setIssuedKey(item);
+      setAnimateKeyReveal(false);
       setShowKeyPopup(true);
     }
   };
@@ -782,6 +785,7 @@ export function HomePage({
                         type="button"
                         onClick={() => {
                           setIssuedKey(item);
+                          setAnimateKeyReveal(false);
                           setShowKeyPopup(true);
                         }}
                         className="min-w-0 flex-1 truncate text-left font-mono text-sm font-semibold text-white hover:text-amber-200"
@@ -854,7 +858,11 @@ export function HomePage({
 
       {/* Key Popup Modal */}
       {showKeyPopup && issuedKey && (
-        <KeyPopupModal keyData={issuedKey} onClose={() => setShowKeyPopup(false)} />
+        <KeyPopupModal
+          keyData={issuedKey}
+          animateReveal={animateKeyReveal}
+          onClose={() => setShowKeyPopup(false)}
+        />
       )}
     </div>
   );
