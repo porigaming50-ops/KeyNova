@@ -257,32 +257,175 @@
   animation: keyVaultSheen 1.1s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
 }
 
-@keyframes introHoldZoom {
-  from {
-    transform: scale(1);
-  }
-  to {
-    transform: scale(1.045);
-  }
-}
-
 @keyframes sitePortalReveal {
   from {
-    opacity: 0.72;
-    transform: scale(0.975);
+    opacity: 0.35;
+    transform: scale(0.94);
+    filter: brightness(1.18);
   }
   to {
     opacity: 1;
     transform: scale(1);
+    filter: brightness(1);
   }
 }
 
-.animate-intro-hold {
-  animation: introHoldZoom 2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@keyframes portalWarpOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px) brightness(1);
+  }
+  45% {
+    opacity: 0.92;
+    transform: scale(1.12);
+    filter: blur(2px) brightness(1.28);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.28);
+    filter: blur(10px) brightness(1.35);
+  }
+}
+
+@keyframes portalFlashBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  32% {
+    opacity: 0.72;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@keyframes portalOrbitSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes portalOrbitReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes portalOrbitFast {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes portalLogoPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+@keyframes portalAuraFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -16px, 0) scale(1.08);
+  }
+}
+
+@keyframes portalAuraFloatAlt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-20px, 14px, 0) scale(1.1);
+  }
+}
+
+@keyframes portalBtnSheen {
+  0% {
+    transform: translateX(-160%) skewX(-20deg);
+  }
+  55%, 100% {
+    transform: translateX(260%) skewX(-20deg);
+  }
 }
 
 .animate-portal-reveal {
-  animation: sitePortalReveal 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: sitePortalReveal 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-portal-warp-out {
+  animation: portalWarpOut 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-portal-flash {
+  animation: portalFlashBurst 0.68s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-portal-orbit-slow {
+  animation: portalOrbitSlow 7.5s linear infinite;
+}
+
+.animate-portal-orbit-reverse {
+  animation: portalOrbitReverse 4.8s linear infinite;
+}
+
+.animate-portal-orbit-fast {
+  animation: portalOrbitFast 2.8s linear infinite;
+}
+
+.animate-portal-logo-pulse {
+  animation: portalLogoPulse 2.8s ease-in-out infinite;
+}
+
+.animate-portal-aura {
+  animation: portalAuraFloat 9s ease-in-out infinite;
+}
+
+.animate-portal-aura-alt {
+  animation: portalAuraFloatAlt 11s ease-in-out infinite;
+}
+
+.animate-portal-btn-sheen {
+  animation: portalBtnSheen 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.btn-portal-rainbow {
+  background-image: linear-gradient(100deg, #06B6D4 0%, #2563EB 30%, #7C3AED 58%, #EC4899 82%, #F59E0B 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.48);
+  border-bottom: 5px solid rgba(30, 10, 60, 0.65);
+  box-shadow:
+    0 18px 44px -10px rgba(59, 130, 246, 0.62),
+    0 8px 26px -6px rgba(236, 72, 153, 0.42),
+    inset 0 2px 6px rgba(255, 255, 255, 0.38);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), filter 0.18s ease, box-shadow 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-portal-rainbow:hover {
+  filter: brightness(1.08);
+  transform: translateY(-2px) scale(1.02);
+}
+
+.btn-portal-rainbow:active {
+  transform: translateY(3px) scale(0.97);
+  border-bottom-width: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -295,11 +438,20 @@
   .animate-forge-shockwave,
   .animate-key-reveal,
   .animate-key-sheen,
-  .animate-intro-hold,
-  .animate-portal-reveal {
+  .animate-portal-reveal,
+  .animate-portal-warp-out,
+  .animate-portal-flash,
+  .animate-portal-orbit-slow,
+  .animate-portal-orbit-reverse,
+  .animate-portal-orbit-fast,
+  .animate-portal-logo-pulse,
+  .animate-portal-aura,
+  .animate-portal-aura-alt,
+  .animate-portal-btn-sheen {
     animation: none !important;
   }
-  .btn-3d {
+  .btn-3d,
+  .btn-portal-rainbow {
     transition: none !important;
   }
 }

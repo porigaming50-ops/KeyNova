@@ -11,16 +11,9 @@ import { HomePage } from './components/HomePage.tsx';
 import { AdminPage } from './components/AdminPage.tsx';
 import { IntroVideoSplash } from './components/IntroVideoSplash.tsx';
 
-const INTRO_PLAYED_KEY = 'aquakey_intro_played';
-
 function shouldShowIntroInitially(): boolean {
   if (typeof window === 'undefined') return false;
-  if (getCurrentRoute() !== '/') return false;
-  try {
-    return window.sessionStorage.getItem(INTRO_PLAYED_KEY) !== '1';
-  } catch {
-    return true;
-  }
+  return getCurrentRoute() === '/';
 }
 
 type AppRoute = '/' | '/admin' | '/return';
@@ -45,15 +38,10 @@ function AppShell() {
     setPortalRevealing(true);
     window.setTimeout(() => {
       setPortalRevealing(false);
-    }, 700);
+    }, 800);
   }, []);
 
   const handleIntroComplete = useCallback(() => {
-    try {
-      window.sessionStorage.setItem(INTRO_PLAYED_KEY, '1');
-    } catch {
-      // ignore storage errors
-    }
     setShowIntro(false);
   }, []);
 
@@ -121,6 +109,7 @@ function AppShell() {
       </div>
       {introActive && (
         <IntroVideoSplash
+          siteName={settings.siteName}
           onExitStart={handleIntroExitStart}
           onComplete={handleIntroComplete}
         />
