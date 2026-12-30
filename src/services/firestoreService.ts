@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
 import type {
+  ButtonAlignMode,
   DurationUnit,
   IssuedKeyDoc,
   PlanColorVariant,
@@ -54,12 +55,13 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettingsDoc = {
   adsterraNativeCode: DEFAULT_NATIVE_BANNER_CODE,
   socialBarEnabled: true,
   socialBarCode: DEFAULT_SOCIAL_BAR_CODE,
-  popunderEnabled: true,
+  popunderEnabled: false,
   popunderCode: DEFAULT_POPUNDER_CODE,
   smartlinkEnabled: true,
   smartlinkUrl: DEFAULT_SMARTLINK_URL,
   topAdSpacerPx: 118,
   cardsTopOffsetPx: 16,
+  buttonAlign: 'center',
   requiredAdViews: 1,
   minWatchSeconds: 22,
   videoButtonsEnabled: true,
@@ -189,6 +191,10 @@ function normalizePublicSettings(raw: Partial<PublicSettingsDoc>): PublicSetting
         : DEFAULT_PUBLIC_SETTINGS.smartlinkUrl,
     topAdSpacerPx,
     cardsTopOffsetPx,
+    buttonAlign:
+      raw.buttonAlign === 'left' || raw.buttonAlign === 'right' || raw.buttonAlign === 'center'
+        ? raw.buttonAlign
+        : DEFAULT_PUBLIC_SETTINGS.buttonAlign,
     requiredAdViews,
     minWatchSeconds,
     videoButtonsEnabled:
@@ -274,6 +280,7 @@ export function subscribePublicSettings(
           smartlinkUrl: next.smartlinkUrl,
           topAdSpacerPx: next.topAdSpacerPx,
           cardsTopOffsetPx: next.cardsTopOffsetPx,
+          buttonAlign: next.buttonAlign,
           requiredAdViews: next.requiredAdViews,
           minWatchSeconds: next.minWatchSeconds,
           videoButtonsEnabled: next.videoButtonsEnabled,
@@ -452,6 +459,7 @@ export async function savePublicSettings(settings: {
   smartlinkUrl: string;
   topAdSpacerPx: number;
   cardsTopOffsetPx: number;
+  buttonAlign: ButtonAlignMode;
   requiredAdViews: number;
   minWatchSeconds: number;
   videoButtonsEnabled: boolean;
@@ -474,6 +482,10 @@ export async function savePublicSettings(settings: {
       throw new Error('ভিডিও বাটনের লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
     }
   }
+  const safeAlign: ButtonAlignMode =
+    settings.buttonAlign === 'left' || settings.buttonAlign === 'right'
+      ? settings.buttonAlign
+      : 'center';
   try {
     await setDoc(doc(db, 'settings', 'public'), {
       siteName: settings.siteName.trim().slice(0, 60) || 'AquaKey',
@@ -490,6 +502,7 @@ export async function savePublicSettings(settings: {
       smartlinkUrl: cleanSmartlink,
       topAdSpacerPx: Math.max(0, Math.min(320, Math.round(Number(settings.topAdSpacerPx) || 0))),
       cardsTopOffsetPx: Math.max(0, Math.min(240, Math.round(Number(settings.cardsTopOffsetPx) || 0))),
+      buttonAlign: safeAlign,
       requiredAdViews: Math.max(1, Math.min(20, Math.round(Number(settings.requiredAdViews) || 1))),
       minWatchSeconds: Math.max(20, Math.min(300, Math.round(Number(settings.minWatchSeconds) || 22))),
       videoButtonsEnabled: Boolean(settings.videoButtonsEnabled),

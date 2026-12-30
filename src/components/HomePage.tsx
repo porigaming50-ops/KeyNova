@@ -23,6 +23,7 @@ import { BrandLogo } from './BrandLogo.tsx';
 import { AdsterraSlot } from './AdsterraSlot.tsx';
 import { RewardedAdModal } from './RewardedAdModal.tsx';
 import { KeyPopupModal } from './KeyPopupModal.tsx';
+import { AmbientStudioBackground } from './AmbientStudioBackground.tsx';
 
 interface HomePageProps {
   settings: PublicSettingsDoc;
@@ -199,44 +200,6 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-/**
- * Safely attaches admin-configured Popunder <script> tags strictly on the public homepage.
- * Admin Panel (/admin) never mounts HomePage so ad scripts never load in admin context.
- */
-function usePublicPopunderScript(enabled: boolean, code: string) {
-  useEffect(() => {
-    const trimmed = code.trim();
-    if (!enabled || !trimmed) return;
-
-    const parser = new DOMParser();
-    const parsed = parser.parseFromString(trimmed, 'text/html');
-    const sourceScripts = Array.from(parsed.querySelectorAll('script'));
-    const appended: HTMLScriptElement[] = [];
-
-    for (const srcTag of sourceScripts) {
-      const srcAttr = srcTag.getAttribute('src')?.trim() || '';
-      if (srcAttr) {
-        if (!isSafeHttpUrl(srcAttr)) continue;
-        const el = document.createElement('script');
-        el.src = srcAttr;
-        el.async = true;
-        if (srcTag.hasAttribute('data-cfasync')) {
-          el.setAttribute('data-cfasync', srcTag.getAttribute('data-cfasync') || 'false');
-        }
-        el.setAttribute('data-aquakey-ad', 'popunder');
-        document.body.appendChild(el);
-        appended.push(el);
-      }
-    }
-
-    return () => {
-      for (const el of appended) {
-        el.remove();
-      }
-    };
-  }, [enabled, code]);
-}
-
 export function HomePage({
   settings,
   plans,
@@ -261,9 +224,6 @@ export function HomePage({
 
   const tapTimestampsRef = useRef<number[]>([]);
   const returnHandledRef = useRef(false);
-
-  // Load Popunder strictly on public homepage when admin enabled it
-  usePublicPopunderScript(settings.popunderEnabled, settings.popunderCode);
 
   useEffect(() => {
     const fromUrl = (new URLSearchParams(window.location.search).get('device') || '').trim().slice(0, 128);
@@ -606,27 +566,39 @@ export function HomePage({
   const hasBanner300x250 = Boolean(settings.adsterraBannerEnabled && settings.adsterraBannerCode.trim());
   const hasNativeBanner = Boolean(settings.adsterraNativeEnabled && settings.adsterraNativeCode.trim());
 
+  const alignClass =
+    settings.buttonAlign === 'left'
+      ? 'justify-start'
+      : settings.buttonAlign === 'right'
+        ? 'justify-end'
+        : 'justify-center';
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#111113] text-zinc-100">
-      {/* Top Reserved Ad Band for Social Bar / Notification Ads (height controlled live from Admin Panel) */}
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#0A0D14] text-zinc-100">
+      {/* Rich animated colorful dark-studio backdrop behind all sections */}
+      <AmbientStudioBackground />
+
+      {/* Top Reserved Ad Band for Social Bar / Notification Ads (strictly isolated above header) */}
       {hasSocialBar && topSpacerHeight > 0 && (
-        <AdsterraSlot
-          enabled={settings.socialBarEnabled}
-          code={settings.socialBarCode}
-          slotLabel="Social Bar বিজ্ঞাপন"
-          minHeightPx={topSpacerHeight}
-          variant="socialbar"
-        />
+        <div className="relative z-10">
+          <AdsterraSlot
+            enabled={settings.socialBarEnabled}
+            code={settings.socialBarCode}
+            slotLabel="Social Bar বিজ্ঞাপন"
+            minHeightPx={topSpacerHeight}
+            variant="socialbar"
+          />
+        </div>
       )}
 
-      {/* Clean Minimal Charcoal Header with Two-Tone Bold Geometric Logo & Video Buttons */}
-      <header className="border-b border-white/10 bg-[#141417]">
+      {/* Elevated Studio Header with Subtle Chromatic Hairline */}
+      <header className="studio-header-bar relative z-10">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2.5 px-4 py-3.5 sm:px-6">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={handleSecretBrandTap}
-              className="rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+              className="rounded-lg py-0.5 transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
               aria-label={settings.siteName}
             >
               <BrandLogo name={settings.siteName} size="lg" />
@@ -646,16 +618,16 @@ export function HomePage({
                       height: `${videoBtnSize}px`,
                       minWidth: `${videoBtnSize}px`,
                     }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-400/45 bg-gradient-to-b from-rose-500 to-rose-700 px-2.5 text-white shadow-[0_6px_16px_-6px_rgba(244,63,94,0.65)] transition-transform hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300/45 bg-gradient-to-b from-rose-400 via-rose-500 to-rose-700 px-3 text-white shadow-[0_8px_18px_-6px_rgba(244,63,94,0.68),inset_0_1px_1px_rgba(255,255,255,0.4)] transition-[transform,filter] duration-150 hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5 active:scale-95"
                   >
                     <Play
-                      className="shrink-0 fill-current"
+                      className="shrink-0 fill-current drop-shadow-sm"
                       style={{ width: `${videoIconSize}px`, height: `${videoIconSize}px` }}
                       aria-hidden="true"
                     />
                     {btn.label.trim() && (
                       <span
-                        className="font-bold whitespace-nowrap leading-none"
+                        className="whitespace-nowrap font-bold leading-none drop-shadow-sm"
                         style={{ fontSize: `${Math.max(11, Math.round(videoBtnSize * 0.34))}px` }}
                       >
                         {btn.label.trim()}
@@ -670,19 +642,19 @@ export function HomePage({
       </header>
 
       <main
-        className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-24 sm:px-6"
+        className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 pb-16 sm:px-6"
         style={{ paddingTop: `${cardsTopOffsetPx}px` }}
       >
         {/* Status / Verification Notice */}
         {apiConnected === false && !notice && !verifyingReturn && (
-          <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-100">
+          <div className="animate-notice-in mb-4 flex items-center gap-3 rounded-xl border border-rose-500/30 border-l-4 border-l-rose-400 bg-[#1B1317] px-4 py-3 text-sm font-medium text-rose-100 shadow-lg shadow-black/30">
             <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
             <span>কি সিস্টেম এখনো চালু হয়নি</span>
           </div>
         )}
 
         {verifyingReturn && (
-          <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-100">
+          <div className="animate-notice-in mb-4 flex items-center gap-3 rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#1B1811] px-4 py-3 text-sm font-medium text-amber-100 shadow-lg shadow-black/30">
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
             <span>আপনার সেশন যাচাই করা হচ্ছে...</span>
           </div>
@@ -690,10 +662,10 @@ export function HomePage({
 
         {notice && !verifyingReturn && (
           <div
-            className={`mb-4 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
+            className={`animate-notice-in mb-4 flex items-start gap-3 rounded-xl border border-l-4 px-4 py-3 text-sm font-medium shadow-lg shadow-black/30 ${
               notice.type === 'error'
-                ? 'border-rose-500/35 bg-rose-500/10 text-rose-100'
-                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
+                ? 'border-rose-500/30 border-l-rose-400 bg-[#1B1317] text-rose-100'
+                : 'border-emerald-500/30 border-l-emerald-400 bg-[#111B17] text-emerald-100'
             }`}
           >
             {notice.type === 'error' ? (
@@ -701,86 +673,138 @@ export function HomePage({
             ) : (
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             )}
-            <span>{notice.text}</span>
+            <span className="leading-relaxed">{notice.text}</span>
           </div>
         )}
 
-        {/* Optional short tagline (only if admin set one) */}
-        {settings.subtitle.trim() && (
-          <p className="mb-3 text-base font-medium text-zinc-300">{settings.subtitle}</p>
-        )}
+        {/* Key Selection Control Deck */}
+        <section
+          className="charcoal-surface-strong relative isolate z-20 overflow-hidden rounded-3xl p-4 sm:p-6"
+          aria-label="কি নির্বাচন করুন"
+        >
+          {/* Subtle top multi-tone accent hairline inside deck */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-6 top-0 h-[1.5px]"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.6) 28%, rgba(52,211,153,0.65) 54%, rgba(251,113,133,0.6) 78%, transparent 100%)',
+            }}
+          />
+          {/* Precision colored corner ticks */}
+          <span aria-hidden="true" className="pointer-events-none absolute left-3 top-3 h-3 w-3 rounded-tl border-l-2 border-t-2 border-amber-400/50" />
+          <span aria-hidden="true" className="pointer-events-none absolute right-3 top-3 h-3 w-3 rounded-tr border-r-2 border-t-2 border-emerald-400/50" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-3 left-3 h-3 w-3 rounded-bl border-b-2 border-l-2 border-sky-400/45" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-3 right-3 h-3 w-3 rounded-br border-b-2 border-r-2 border-rose-400/50" />
 
-        {/* 3 Equal 3D Buttons Per Row (Gold, Emerald, Ruby) — Always Visible & NEVER Covered */}
-        {plansLoading ? (
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-24 animate-pulse rounded-2xl border border-white/10 bg-[#1A1A1F] sm:h-28"
-              />
-            ))}
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.07] pb-3">
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+                সময় বেছে নিয়ে কি নিন
+              </h1>
+              {settings.subtitle.trim() && (
+                <p className="mt-0.5 text-sm text-zinc-400">{settings.subtitle}</p>
+              )}
+            </div>
+            {plans.length > 0 && (
+              <span className="text-xs font-semibold text-zinc-400 tabular-nums">
+                {toBengaliDigits(plans.length)}টি অপশন
+              </span>
+            )}
           </div>
-        ) : plans.length === 0 ? (
-          <div className="charcoal-surface rounded-2xl px-6 py-10 text-center">
-            <p className="text-base font-semibold text-white">বর্তমানে কোনো বাটন প্রকাশিত নেই</p>
-          </div>
-        ) : (
-          <div className="relative z-10 grid grid-cols-3 gap-2.5 sm:gap-4">
-            {plans.map((plan, index) => {
-              const colorClass = getColorClass(plan.colorVariant, index);
-              const isBusy = busyPlanId === plan.id;
-              return (
-                <button
-                  key={plan.id}
-                  type="button"
-                  disabled={busyPlanId !== null}
-                  onClick={() => void handlePlanClick(plan)}
-                  className={`btn-3d ${colorClass} flex min-h-[96px] w-full flex-col items-center justify-center gap-1 px-2 py-3 text-center disabled:opacity-75 sm:min-h-[116px] sm:px-4 sm:py-4`}
-                >
-                  {isBusy ? (
-                    <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <>
-                      <span className="w-full truncate text-base font-bold leading-tight tabular-nums sm:text-2xl">
-                        {plan.label}
-                      </span>
-                      <span className="text-xs font-bold opacity-90 sm:text-sm">কি নিন</span>
-                    </>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
 
-        {/* Private Active Keys Panel — Persists across refresh until exact expiration, strictly per deviceId */}
+          {plansLoading ? (
+            <div className={`flex flex-wrap gap-2.5 sm:gap-4 ${alignClass}`}>
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-[104px] w-[calc((100%-1.25rem)/3)] min-w-[92px] animate-pulse rounded-[18px] border border-white/10 bg-[#1F242E] sm:h-[124px] sm:w-[calc((100%-2rem)/3)]"
+                />
+              ))}
+            </div>
+          ) : plans.length === 0 ? (
+            <div className="rounded-2xl border border-white/8 bg-[#12151B] px-6 py-10 text-center">
+              <p className="text-base font-semibold text-white">বর্তমানে কোনো বাটন প্রকাশিত নেই</p>
+            </div>
+          ) : (
+            <div className={`flex flex-wrap gap-2.5 sm:gap-4 ${alignClass}`}>
+              {plans.map((plan, index) => {
+                const colorClass = getColorClass(plan.colorVariant, index);
+                const isBusy = busyPlanId === plan.id;
+                const delayMs = Math.min(index * 55, 330);
+                const widthClass =
+                  plans.length === 1
+                    ? 'w-full max-w-[208px] sm:max-w-[260px]'
+                    : 'w-[calc((100%-1.25rem)/3)] min-w-[92px] sm:w-[calc((100%-2rem)/3)]';
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    disabled={busyPlanId !== null}
+                    onClick={() => void handlePlanClick(plan)}
+                    style={{ animationDelay: `${delayMs}ms` }}
+                    className={`btn-3d animate-card-rise ${colorClass} ${widthClass} flex min-h-[102px] flex-col items-center justify-center gap-1 px-2 py-3 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-75 sm:min-h-[124px] sm:px-4 sm:py-4`}
+                  >
+                    {isBusy ? (
+                      <Loader2 className="relative z-10 h-6 w-6 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <>
+                        <span className="relative z-10 w-full truncate text-base font-extrabold leading-tight tracking-tight tabular-nums sm:text-2xl">
+                          {plan.label}
+                        </span>
+                        <span className="relative z-10 text-[11px] font-bold opacity-90 sm:text-sm">
+                          কি নিন
+                        </span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Private Active Keys Vault — Tactile cards with left status accent rail */}
         {activeKeys.length > 0 && (
-          <section className="mt-7 space-y-3" aria-label="আপনার সক্রিয় কি">
-            <div className="flex items-center justify-between gap-2">
+          <section className="relative z-10 mt-7 space-y-3" aria-label="আপনার সক্রিয় কি">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <h2 className="flex items-center gap-2 text-sm font-bold text-white sm:text-base">
-                <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-400/25 bg-emerald-500/12 text-emerald-300">
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
                 <span>আপনার সক্রিয় কি ({toBengaliDigits(activeKeys.length)})</span>
               </h2>
-              <span className="text-[11px] text-zinc-400">শুধু আপনার এই ডিভাইসেই দেখা যায়</span>
+              <span className="text-[11px] text-zinc-400">শুধু আপনার এই ডিভাইসেই সংরক্ষিত</span>
             </div>
 
-            <div className="space-y-2.5">
-              {activeKeys.map((item) => {
+            <div className="space-y-3">
+              {activeKeys.map((item, idx) => {
                 const isCopied = copiedKeyId === item.id;
+                const expMs = getEffectiveExpiresAtMs(item);
+                const isUrgent = expMs - nowMs <= 5 * 60 * 1000;
                 return (
                   <div
                     key={item.id}
-                    className="charcoal-surface-strong rounded-2xl p-3.5 border border-emerald-500/25 space-y-2.5"
+                    style={{ animationDelay: `${Math.min(idx * 50, 250)}ms` }}
+                    className={`charcoal-surface animate-card-rise space-y-2.5 rounded-2xl border-l-4 p-4 transition-[transform,border-color] duration-200 hover:-translate-y-0.5 ${
+                      isUrgent
+                        ? 'border-l-amber-400 hover:border-amber-400/35'
+                        : 'border-l-emerald-400 hover:border-emerald-400/35'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-amber-300">{item.planLabel}</span>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300 tabular-nums">
-                        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>বাকি: {formatRemainingBn(getEffectiveExpiresAtMs(item), nowMs)}</span>
+                      <span className="text-sm font-bold text-white">{item.planLabel}</span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-mono text-xs font-bold tabular-nums ${
+                          isUrgent ? 'text-amber-300' : 'text-emerald-300'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>বাকি {formatRemainingBn(expMs, nowMs)}</span>
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0E0E11] px-3 py-2">
+                    <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0B0D12] px-3 py-2.5 shadow-inner shadow-black/40">
                       <button
                         type="button"
                         onClick={() => {
@@ -788,7 +812,7 @@ export function HomePage({
                           setAnimateKeyReveal(false);
                           setShowKeyPopup(true);
                         }}
-                        className="min-w-0 flex-1 truncate text-left font-mono text-sm font-semibold text-white hover:text-amber-200"
+                        className="min-w-0 flex-1 truncate text-left font-mono text-sm font-semibold text-amber-200 transition-colors hover:text-amber-100"
                         title="পুরো কি দেখুন"
                       >
                         {item.key}
@@ -796,10 +820,10 @@ export function HomePage({
                       <button
                         type="button"
                         onClick={() => void handleCopySavedKey(item)}
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                        className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-[transform,background-color] duration-150 active:scale-95 ${
                           isCopied
-                            ? 'bg-emerald-500 text-zinc-950'
-                            : 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                            ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 text-zinc-950 shadow-md shadow-emerald-900/40'
+                            : 'bg-gradient-to-b from-amber-300 to-amber-500 text-zinc-950 shadow-md shadow-amber-900/40 hover:brightness-105'
                         }`}
                       >
                         {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -813,9 +837,12 @@ export function HomePage({
           </section>
         )}
 
-        {/* Always-below-cards ad container (in normal document flow so adding more cards pushes ads down) */}
+        {/* Always-below-cards ad container (cleanly separated below the deck) */}
         {(hasBanner300x250 || hasNativeBanner) && (
-          <section className="mt-10 space-y-6" aria-label="বিজ্ঞাপন বিভাগ">
+          <section
+            className="mt-10 space-y-6 border-t border-white/[0.07] pt-8"
+            aria-label="বিজ্ঞাপন বিভাগ"
+          >
             {hasBanner300x250 && (
               <AdsterraSlot
                 enabled={settings.adsterraBannerEnabled}
@@ -838,6 +865,22 @@ export function HomePage({
           </section>
         )}
       </main>
+
+      {/* Minimal Polished Studio Footer Bar */}
+      <footer className="relative z-10 mt-auto border-t border-white/[0.06] bg-black/25 backdrop-blur-[2px]">
+        <div
+          aria-hidden="true"
+          className="h-[1px] w-full"
+          style={{
+            background:
+              'linear-gradient(90deg, transparent 0%, rgba(251,191,36,0.35) 25%, rgba(52,211,153,0.45) 50%, rgba(251,113,133,0.35) 75%, transparent 100%)',
+          }}
+        />
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <BrandLogo name={settings.siteName} size="sm" />
+          <span className="text-[11px] text-zinc-400">দ্রুত ও সুরক্ষিত অ্যাক্সেস</span>
+        </div>
+      </footer>
 
       {/* Rewarded Ad / Smartlink Verification Modal */}
       {rewardedSession && (

@@ -1,5 +1,6 @@
 export type DurationUnit = 'minute' | 'hour' | 'day';
 export type PlanColorVariant = 'gold' | 'emerald' | 'ruby';
+export type ButtonAlignMode = 'left' | 'center' | 'right';
 
 export interface VideoButtonItem {
   id: string;
@@ -23,6 +24,7 @@ export interface PublicSettingsDoc {
   smartlinkUrl: string;
   topAdSpacerPx: number;
   cardsTopOffsetPx: number;
+  buttonAlign: ButtonAlignMode;
   requiredAdViews: number;
   minWatchSeconds: number;
   videoButtonsEnabled: boolean;

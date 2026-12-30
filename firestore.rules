@@ -44,7 +44,7 @@ service cloud.firestore {
           'socialBarEnabled', 'socialBarCode',
           'popunderEnabled', 'popunderCode',
           'smartlinkEnabled', 'smartlinkUrl',
-          'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
+          'topAdSpacerPx', 'cardsTopOffsetPx', 'buttonAlign', 'requiredAdViews', 'minWatchSeconds',
           'videoButtonsEnabled', 'videoButtonSizePx', 'videoButtons',
           'updatedAt', 'updatedBy'
         ])
@@ -62,6 +62,7 @@ service cloud.firestore {
         && (!('smartlinkUrl' in data) || (data.smartlinkUrl is string && data.smartlinkUrl.size() <= 500 && (data.smartlinkUrl == '' || data.smartlinkUrl.matches('^https?://.*'))))
         && (!('topAdSpacerPx' in data) || (data.topAdSpacerPx is number && data.topAdSpacerPx >= 0 && data.topAdSpacerPx <= 320))
         && (!('cardsTopOffsetPx' in data) || (data.cardsTopOffsetPx is number && data.cardsTopOffsetPx >= 0 && data.cardsTopOffsetPx <= 240))
+        && (!('buttonAlign' in data) || data.buttonAlign in ['left', 'center', 'right'])
         && (!('requiredAdViews' in data) || (data.requiredAdViews is number && data.requiredAdViews >= 1 && data.requiredAdViews <= 20))
         && (!('minWatchSeconds' in data) || (data.minWatchSeconds is number && data.minWatchSeconds >= 3 && data.minWatchSeconds <= 300))
         && (!('videoButtonsEnabled' in data) || data.videoButtonsEnabled is bool)
@@ -163,7 +164,7 @@ service cloud.firestore {
           'socialBarEnabled', 'socialBarCode',
           'popunderEnabled', 'popunderCode',
           'smartlinkEnabled', 'smartlinkUrl',
-          'topAdSpacerPx', 'cardsTopOffsetPx', 'requiredAdViews', 'minWatchSeconds',
+          'topAdSpacerPx', 'cardsTopOffsetPx', 'buttonAlign', 'requiredAdViews', 'minWatchSeconds',
           'videoButtonsEnabled', 'videoButtonSizePx', 'videoButtons',
           'updatedAt', 'updatedBy'
         ]);

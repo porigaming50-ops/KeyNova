@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Save, RotateCcw, Minus, Plus, Smartphone, Play, Trash2 } from 'lucide-react';
+import {
+  Save,
+  RotateCcw,
+  Minus,
+  Plus,
+  Smartphone,
+  Play,
+  Trash2,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+} from 'lucide-react';
 import type {
+  ButtonAlignMode,
   PlanColorVariant,
   PlanDoc,
   PublicSettingsDoc,
@@ -77,6 +89,7 @@ export function AdminSettingsFirestoreTab({
   const [socialBarCode, setSocialBarCode] = useState(settings.socialBarCode);
   const [topAdSpacerPx, setTopAdSpacerPx] = useState(settings.topAdSpacerPx);
   const [cardsTopOffsetPx, setCardsTopOffsetPx] = useState(settings.cardsTopOffsetPx);
+  const [buttonAlign, setButtonAlign] = useState<ButtonAlignMode>(settings.buttonAlign || 'center');
 
   const [adsterraBannerEnabled, setAdsterraBannerEnabled] = useState(settings.adsterraBannerEnabled);
   const [adsterraBannerCode, setAdsterraBannerCode] = useState(settings.adsterraBannerCode);
@@ -106,6 +119,7 @@ export function AdminSettingsFirestoreTab({
     setSocialBarCode(settings.socialBarCode);
     setTopAdSpacerPx(settings.topAdSpacerPx);
     setCardsTopOffsetPx(settings.cardsTopOffsetPx);
+    setButtonAlign(settings.buttonAlign || 'center');
     setAdsterraBannerEnabled(settings.adsterraBannerEnabled);
     setAdsterraBannerCode(settings.adsterraBannerCode);
     setAdsterraNativeEnabled(settings.adsterraNativeEnabled);
@@ -151,6 +165,7 @@ export function AdminSettingsFirestoreTab({
     setSocialBarCode(DEFAULT_PUBLIC_SETTINGS.socialBarCode);
     setTopAdSpacerPx(DEFAULT_PUBLIC_SETTINGS.topAdSpacerPx);
     setCardsTopOffsetPx(DEFAULT_PUBLIC_SETTINGS.cardsTopOffsetPx);
+    setButtonAlign(DEFAULT_PUBLIC_SETTINGS.buttonAlign);
     setAdsterraBannerEnabled(DEFAULT_PUBLIC_SETTINGS.adsterraBannerEnabled);
     setAdsterraBannerCode(DEFAULT_PUBLIC_SETTINGS.adsterraBannerCode);
     setAdsterraNativeEnabled(DEFAULT_PUBLIC_SETTINGS.adsterraNativeEnabled);
@@ -193,6 +208,7 @@ export function AdminSettingsFirestoreTab({
         smartlinkUrl,
         topAdSpacerPx: Math.max(0, Math.min(320, Number(topAdSpacerPx) || 0)),
         cardsTopOffsetPx: Math.max(0, Math.min(240, Number(cardsTopOffsetPx) || 0)),
+        buttonAlign,
         requiredAdViews: Math.max(1, Math.min(20, Number(requiredAdViews) || 1)),
         minWatchSeconds: Math.max(20, Math.min(300, Number(minWatchSeconds) || 22)),
         videoButtonsEnabled,
@@ -363,6 +379,42 @@ export function AdminSettingsFirestoreTab({
               </div>
             </div>
 
+            {/* Control 3: Card Horizontal Alignment */}
+            <div className="rounded-xl border border-white/10 bg-[#121216] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-200">
+                  বাটন সাজানোর অবস্থান (বামে / মাঝখানে / ডানে)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'left' as const, label: 'বামে', Icon: AlignLeft },
+                  { id: 'center' as const, label: 'মাঝখানে', Icon: AlignCenter },
+                  { id: 'right' as const, label: 'ডানে', Icon: AlignRight },
+                ].map(({ id, label, Icon }) => {
+                  const active = buttonAlign === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setButtonAlign(id)}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-xs font-bold transition-colors ${
+                        active
+                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                ১টি বা ২টি বাটন রাখলে “মাঝখানে” দিলে একদম সুন্দরভাবে সেন্টারে দেখাবে।
+              </p>
+            </div>
+
             <button
               type="submit"
               disabled={saving}
@@ -429,11 +481,23 @@ export function AdminSettingsFirestoreTab({
                   ↑ ফাঁকা দূরত্ব: {toBengaliDigits(cardsTopOffsetPx)}px ↓
                 </p>
               )}
-              <div className="grid grid-cols-3 gap-1.5">
+              <div
+                className={`flex flex-wrap gap-1.5 ${
+                  buttonAlign === 'left'
+                    ? 'justify-start'
+                    : buttonAlign === 'right'
+                      ? 'justify-end'
+                      : 'justify-center'
+                }`}
+              >
                 {displayPreviewPlans.map((p, i) => (
                   <div
                     key={p.id}
-                    className={`btn-3d ${previewCardColor(p.colorVariant, i)} flex h-12 flex-col items-center justify-center rounded-xl px-1 text-center`}
+                    className={`btn-3d ${previewCardColor(p.colorVariant, i)} flex h-12 flex-col items-center justify-center rounded-xl px-1 text-center ${
+                      displayPreviewPlans.length === 1
+                        ? 'w-[58%]'
+                        : 'w-[calc((100%-0.75rem)/3)]'
+                    }`}
                   >
                     <span className="w-full truncate text-[10px] font-bold leading-tight">
                       {p.label}
@@ -762,8 +826,8 @@ export function AdminSettingsFirestoreTab({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-white">Popunder (শুধু মেইন সাইটে)</h3>
-            <p className="text-xs text-zinc-400">
-              শুধু ভিজিটরদের মেইন পেজে চালু থাকবে। অ্যাডমিন প্যানেলে কখনো চলবে না।
+            <p className="text-xs text-amber-300/90">
+              বাটনে ক্লিক করলে যেন হঠাৎ অন্য অ্যাড না খুলে যায়, সেজন্য মেইন পেজে গ্লোবাল Popunder স্ক্রিপ্ট বন্ধ রাখা হয়েছে। শুধু বাটনের ভেতরের Smartlink/VPLink অ্যাডই চালু থাকবে।
             </p>
           </div>
           <ToggleSwitch checked={popunderEnabled} onChange={setPopunderEnabled} />

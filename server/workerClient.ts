@@ -70,7 +70,11 @@ function extractSafeErrorCode(rawError: string): string {
   return cleaned;
 }
 
-export function translateWorkerErrorToBn(rawError: string, status?: number): string {
+export function translateWorkerErrorToBn(
+  rawError: string,
+  status?: number,
+  authType?: 'site' | 'admin'
+): string {
   const raw = (rawError || '').trim();
   const text = raw.toLowerCase().replace(/[_-]+/g, ' ');
   const safeCode = extractSafeErrorCode(raw);
@@ -82,10 +86,15 @@ export function translateWorkerErrorToBn(rawError: string, status?: number): str
     text.includes('invalid secret') ||
     text.includes('bad secret') ||
     text.includes('invalid token') ||
-    text.includes('bad token')
+    text.includes('bad token') ||
+    text === 'auth'
   ) {
-    if (text.includes('secret')) return 'SITE_SECRET সঠিক নয়। সার্ভার Environment Variables-এ মান যাচাই করুন।';
-    if (text.includes('token') || text.includes('bearer')) return 'ADMIN_TOKEN সঠিক নয়। সার্ভার Environment Variables-এ মান যাচাই করুন।';
+    if (text.includes('secret') || authType === 'site') {
+      return 'SITE_SECRET মিলছে না। Cloudflare Worker-এর SITE_SECRET এবং Netlify Environment Variables-এর SITE_SECRET হুবহু একই বসিয়ে নতুন করে ডিপ্লয় করুন।';
+    }
+    if (text.includes('token') || text.includes('bearer') || authType === 'admin') {
+      return 'ADMIN_TOKEN সঠিক নয়। সার্ভার Environment Variables-এ ADMIN_TOKEN যাচাই করুন।';
+    }
     return 'অনুমোদন ব্যর্থ হয়েছে। সার্ভার Environment Variables-এ SITE_SECRET ও ADMIN_TOKEN যাচাই করুন।';
   }
   if (text.includes('device limit') || text.includes('per device') || text.includes('dailydevice') || text.includes('daily device')) {
@@ -267,7 +276,7 @@ async function callWorker(
         ok: false,
         status: res.ok ? 400 : res.status,
         code: 'WORKER_ERROR',
-        error: translateWorkerErrorToBn(rawErr, res.status),
+        error: translateWorkerErrorToBn(rawErr, res.status, auth.type),
         rawError: rawErr.slice(0, 200),
       };
     }
@@ -283,7 +292,7 @@ async function callWorker(
       ok: false,
       status: 502,
       code: 'WORKER_ERROR',
-      error: translateWorkerErrorToBn(msg, 502),
+      error: translateWorkerErrorToBn(msg, 502, auth.type),
       rawError: msg.slice(0, 200),
     };
   }

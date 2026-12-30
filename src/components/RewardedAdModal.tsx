@@ -229,7 +229,7 @@ export function RewardedAdModal({
         <div className="pt-4">
           {stage === 'playing' && (
             <div className="space-y-4 text-center">
-              <div className="rounded-xl border border-white/10 bg-[#111113] p-4 space-y-2">
+              <div className="rounded-xl border border-white/10 bg-[#0B0D12] p-4 shadow-inner shadow-black/40 space-y-2">
                 <p className="text-sm font-medium text-zinc-300">
                   {safeSmartlink
                     ? `বিজ্ঞাপন দেখুন ও সময় শেষ হলেই কি তৈরি হবে`
@@ -244,17 +244,17 @@ export function RewardedAdModal({
                     {toBengaliDigits(requiredViews)}
                   </p>
                 )}
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-[11px] text-zinc-400">
                   {viewsRemaining > 0
                     ? `কি পেতে আরও ${toBengaliDigits(viewsRemaining)}বার নিচের বাটনে বিজ্ঞাপন দেখুন।`
                     : 'অপেক্ষা শেষ হলেই স্বয়ংক্রিয়ভাবে কি তৈরি হবে।'}
                 </p>
               </div>
 
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/90 shadow-inner">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-rose-400 transition-[width] duration-150"
-                  style={{ width: `${progressPct}%` }}
+                  className="h-full w-full origin-left rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-rose-400 transition-transform duration-150 ease-out"
+                  style={{ transform: `scaleX(${Math.max(0.01, progressPct / 100)})` }}
                 />
               </div>
 

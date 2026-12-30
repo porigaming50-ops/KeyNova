@@ -123,7 +123,7 @@ export function AdsterraSlot({
     if (minHeightPx <= 0) return null;
     return (
       <div
-        className="relative w-full overflow-hidden border-b border-white/5 bg-[#0E0E10] transition-[height] duration-150"
+        className="relative isolate z-0 w-full overflow-hidden border-b border-white/5 bg-[#0E0E10] transition-[height] duration-150"
         style={{ height: `${minHeightPx}px` }}
         aria-label={slotLabel}
       >
@@ -142,7 +142,7 @@ export function AdsterraSlot({
 
   if (variant === 'banner300x250') {
     return (
-      <div className="flex w-full justify-center" aria-label={slotLabel}>
+      <div className="relative isolate z-0 flex w-full justify-center" aria-label={slotLabel}>
         <div
           className="w-full max-w-[318px] overflow-hidden rounded-xl border border-white/10 bg-[#16161A] p-2"
           style={{ minHeight: `${minHeightPx + 18}px` }}
@@ -164,7 +164,7 @@ export function AdsterraSlot({
 
   return (
     <div
-      className="w-full overflow-hidden rounded-xl border border-white/10 bg-[#16161A] transition-[height] duration-200"
+      className="relative isolate z-0 w-full overflow-hidden rounded-xl border border-white/10 bg-[#16161A] transition-[height] duration-200"
       style={{ minHeight: `${minHeightPx}px` }}
       aria-label={slotLabel}
     >
